@@ -5,6 +5,7 @@ Builds on tools/status.py (which stage is next) and adds the human gates, so the
 Exit code: 0 = every stage done, 1 = the next action can proceed without asking, 2 = a human decision is needed first (see `gate` and `ask`).
 Read-only: sends no request and writes no file. Requires PyYAML.
 """
+from pathlib import Path
 import sys, os, json, subprocess, yaml
 T = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, T)
@@ -112,3 +113,21 @@ def main():
     sys.exit(0 if out["done"] else 2 if out["needs_human"] else 1)
 
 if __name__ == "__main__": main()
+
+
+# --- intake-and-test-plan next hook ---
+def recommend_discovery_or_test_plan(project_dir: Path) -> list[str]:
+    """Return non-blocking guidance steps for multi-HAR discovery merge and test-plan.md generation."""
+    p = Path(project_dir)
+    hints: list[str] = []
+    har_files = sorted(p.glob("sources/*.har")) + sorted(p.glob("*.har"))
+    if len(har_files) > 1 and not (p / "discovered-api-catalogue.yaml").exists():
+        joined = " ".join(str(h) for h in har_files)
+        hints.append(
+            f"Merge multi-pass HAR captures: python tools/discover_merge.py {joined} --out {p / 'discovered-api-catalogue.yaml'}"
+        )
+    if (p / "api-catalogue.yaml").exists() and not (p / "test-plan.md").exists():
+        hints.append(
+            f"Generate Performance Test Plan before load execution: python tools/testplan.py {p}"
+        )
+    return hints

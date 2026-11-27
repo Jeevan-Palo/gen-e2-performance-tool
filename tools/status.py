@@ -3,6 +3,7 @@
 Usage: python tools/status.py <project_dir> [--json]
 Exit code 0 only when every stage is done. Requires PyYAML.
 """
+from pathlib import Path
 import sys, os, re, json, shutil, subprocess, yaml
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import envconf, brdexport
@@ -88,3 +89,31 @@ def main():
     sys.exit(0 if not first else 1)
 
 if __name__ == "__main__": main()
+
+
+# --- intake-and-test-plan status hook ---
+def check_discovery_and_plan_artifacts(project_dir: Path) -> dict:
+    """Report optional/recommended discovery merge and test-plan.md status without breaking legacy projects."""
+    p = Path(project_dir)
+    har_files = sorted(p.glob("sources/*.har")) + sorted(p.glob("*.har"))
+    discovered = p / "discovered-api-catalogue.yaml"
+    catalogue = p / "api-catalogue.yaml"
+    test_plan = p / "test-plan.md"
+
+    return {
+        "har_capture_count": len(har_files),
+        "discovered_catalogue_exists": discovered.exists(),
+        "api_catalogue_exists": catalogue.exists(),
+        "test_plan_exists": test_plan.exists(),
+        "recommended_discovery_cmd": (
+            f"python tools/discover_merge.py {' '.join(str(h) for h in har_files)} "
+            f"--out {discovered}"
+            if len(har_files) > 1 and not discovered.exists()
+            else None
+        ),
+        "recommended_test_plan_cmd": (
+            f"python tools/testplan.py {p}"
+            if catalogue.exists() and not test_plan.exists()
+            else None
+        ),
+    }

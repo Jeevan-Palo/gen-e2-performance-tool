@@ -1,5 +1,6 @@
 """Tests for the harness tools. Run from the repo root:  python -m unittest discover -s tests -v
 Uses only the standard library and PyYAML. Tests that need k6 are skipped when k6 is not installed (set K6_BIN or put k6 on PATH)."""
+from pathlib import Path
 import os, sys, json, shutil, subprocess, tempfile, threading, unittest, yaml, re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -480,6 +481,103 @@ class TestRunGuards(unittest.TestCase):
         d = make_project(self.tmp, runs=[("20260101T000000Z-local-smoke-1vu", "smoke", 1, "passed", 50)])
         rc, out = tool("runk6.py", d, "--profile", "load", "--vus", "10", env=self.env); self.assertNotEqual(rc, 0); self.assertIn("too big a step", out)
         rc, out = tool("runk6.py", d, "--profile", "load", "--vus", "50", env=self.env); self.assertNotEqual(rc, 0)
+
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+class TestIntakeDiscoveryAndTestPlan(unittest.TestCase):
+    def test_discover_merge_and_testplan_and_status_hooks(self):
+        import json
+        import subprocess
+        import tempfile
+        import yaml
+        from tools import next as next_tool
+        from tools import status as status_tool
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "DemoApp"
+            (proj / "sources").mkdir(parents=True)
+
+            # 1. Create two minimal HAR passes (happy path + filter/mutation)
+            har1 = proj / "sources" / "pass1_happy.har"
+            har2 = proj / "sources" / "pass2_edge.har"
+            har1.write_text(
+                json.dumps({
+                    "log": {
+                        "entries": [
+                            {"request": {"method": "GET", "url": "https://example.test/api/items/101"}, "response": {"status": 200, "content": {"mimeType": "application/json"}}},
+                            {"request": {"method": "GET", "url": "https://example.test/static/app.js"}},
+                        ]
+                    }
+                }),
+                encoding="utf-8",
+            )
+            har2.write_text(
+                json.dumps({
+                    "log": {
+                        "entries": [
+                            {"request": {"method": "GET", "url": "https://example.test/api/items/202"}, "response": {"status": 200, "content": {"mimeType": "application/json"}}},
+                            {"request": {"method": "PATCH", "url": "https://example.test/api/orders/999"}},
+                        ]
+                    }
+                }),
+                encoding="utf-8",
+            )
+
+            # Check initial status/next recommendations before merge
+            st_before = status_tool.check_discovery_and_plan_artifacts(proj)
+            self.assertEqual(st_before["har_capture_count"], 2)
+            self.assertIsNotNone(st_before["recommended_discovery_cmd"])
+            hints_before = next_tool.recommend_discovery_or_test_plan(proj)
+            self.assertTrue(any("discover_merge.py" in h for h in hints_before))
+
+            # 2. Run discover_merge.py
+            merged_out = proj / "discovered-api-catalogue.yaml"
+            subprocess.run(
+                [sys.executable, str(REPO_ROOT / "tools" / "discover_merge.py"), str(har1), str(har2), "--out", str(merged_out)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            merged_data = yaml.safe_load(merged_out.read_text(encoding="utf-8"))
+            items = merged_data.get("apis") or merged_data.get("endpoints") or []
+            paths = {(ep["method"], ep["path"]): ep for ep in items}
+            self.assertIn(("GET", "/api/items/{id}"), paths)
+            self.assertEqual(paths[("GET", "/api/items/{id}")]["safe_to_load"], "yes")
+            self.assertIn(("PATCH", "/api/orders/{id}"), paths)
+            self.assertEqual(paths[("PATCH", "/api/orders/{id}")]["safe_to_load"], "conditional")
+
+            # 3. Create minimal brd.yaml, environments.yaml, api-catalogue.yaml and generate test-plan.md
+            (proj / "brd.yaml").write_text(
+                yaml.safe_dump({"project": {"name": "DemoApp"}, "transactions": [{"id": "BT01", "name": "Browse", "mix_pct": "100%"}]}),
+                encoding="utf-8",
+            )
+            (proj / "environments.yaml").write_text(
+                yaml.safe_dump({"active_environment": "qa", "environments": {"qa": {"base_url": "https://example.test"}}}),
+                encoding="utf-8",
+            )
+            (proj / "api-catalogue.yaml").write_text(
+                yaml.safe_dump({"endpoints": [{"method": "GET", "path": "/api/items/{id}", "transaction": "BT01"}]}),
+                encoding="utf-8",
+            )
+
+            hints_mid = next_tool.recommend_discovery_or_test_plan(proj)
+            self.assertTrue(any("testplan.py" in h for h in hints_mid))
+
+            subprocess.run(
+                [sys.executable, str(REPO_ROOT / "tools" / "testplan.py"), str(proj)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            plan_file = proj / "test-plan.md"
+            self.assertTrue(plan_file.exists())
+            self.assertIn("Performance Test Plan", plan_file.read_text(encoding="utf-8"))
+
+            st_after = status_tool.check_discovery_and_plan_artifacts(proj)
+            self.assertTrue(st_after["test_plan_exists"])
+            self.assertIsNone(st_after["recommended_test_plan_cmd"])
 
 
 if __name__ == "__main__": unittest.main()
