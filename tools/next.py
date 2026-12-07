@@ -18,7 +18,7 @@ GATES = {
     "environment": "Give the environment URL and owner, and fill environments.yaml (python tools/envconf.py check).",
     "authorisation": "Only you can state whether this environment may be tested. Say so in chat and I will record your statement and the date in authorisation_note.",
     "credentials": "Export the variables named in credentials_env_vars in your own terminal and run the command yourself (the check sends one login POST).",
-    "tool_selection": "API catalogue is ready. Which load testing tool should we use to generate and run the script? Options: k6 (recommended for REST/GraphQL/cloud-native), jmeter (recommended for SOAP/JDBC/legacy enterprise), or gatling (recommended for high-throughput JVM pipelines).",
+    "tool_selection": "API catalogue is ready. Which load testing tool should we use to generate and run the script? Options: k6 (recommended for REST/GraphQL/cloud-native), jmeter (recommended for SOAP/JDBC/legacy enterprise), or gatling (partial: runs use the same safety guards, but there are no thresholds, abort rules, monitoring or report).",
     "run_plan": "Approve a run plan (load_steps, ramp_up, steady, ramp_down, discovery_actions, pack_if_targets_missed), or tell me the users and durations for each run.",
     "failed_run": "The latest run was aborted, errored or failed to start. Decide: fix and rebuild the script, change the plan, or run it again yourself. I will not retry on my own.",
     "targets_missed": "The latest load run completed but missed targets and the plan does not allow packing missed targets. Decide: set pack_if_targets_missed, change the plan, or stop.",
@@ -36,6 +36,7 @@ GATE_EXAMPLES = {
     "targets_missed": "Set pack_if_targets_missed to true",
 }
 STAGE_SKILL = {1: "requirements-intake, then brd-builder", 2: None, 3: "api-source-selector", 4: None, 5: "k6-script-builder", 6: "k6-run", 7: "k6-run, monitoring-evidence", 8: "report-builder", 9: "client-pack"}
+ENGINE_SKILL = {"jmeter": {5: "jmeter-script-builder", 6: "jmeter-run", 7: "jmeter-run, monitoring-evidence"}}
 
 def status(d):
     r = subprocess.run([sys.executable, os.path.join(T, "status.py"), d, "--json"], capture_output=True, text=True)
@@ -67,12 +68,13 @@ def decide(d):
     out["actor"] = "tool" if nxt["next"].startswith(("Terminal:", "python ")) else "copilot"
     gate = lambda g, why: out.update(gate=g, needs_human=True, actor="human", ask=GATES[g], example=GATE_EXAMPLES[g], reason=why)
     name, env = envconf.get_env(d) if os.path.exists(envconf.path(d)) else (None, None)
+    out["skill"] = ENGINE_SKILL.get(str((env or {}).get("engine") or "").strip().lower(), {}).get(n, out["skill"])
     blocked = env is not None and env.get("authorisation") in (None, "", "not_confirmed")
     src = os.path.join(d, "sources")
     if n == 1:
         files = [f for f in os.listdir(src) if not f.startswith(".")] if os.path.isdir(src) else []
         brd = load_yaml(os.path.join(d, "brd.yaml"))
-        if "brdexport.py" in nxt["next"]: return out
+        if "brdexport.py" in nxt["next"] or "testplan.py" in nxt["next"]: return out
         if blocked: gate("authorisation", f"environment '{name}' has authorisation not_confirmed, which is a BRD must-have")
         elif not files: gate("sources", "sources/ is empty")
         elif not brd.get("evidence"): out["reason"] = "Sources are present and intake has not recorded any evidence yet: read them (requirements-intake) before asking anything."
@@ -126,8 +128,10 @@ def recommend_discovery_or_test_plan(project_dir: Path) -> list[str]:
         hints.append(
             f"Merge multi-pass HAR captures: python tools/discover_merge.py {joined} --out {p / 'discovered-api-catalogue.yaml'}"
         )
-    if (p / "api-catalogue.yaml").exists() and not (p / "test-plan.md").exists():
+    plan = p / "test-plan.md"
+    cat = p / "api-catalogue.yaml"
+    if cat.exists() and (not plan.exists() or cat.stat().st_mtime > plan.stat().st_mtime):
         hints.append(
-            f"Generate Performance Test Plan before load execution: python tools/testplan.py {p}"
+            f"Build or refresh the Performance Test Plan (missing, or the catalogue changed since it was built): python tools/testplan.py {p}"
         )
     return hints

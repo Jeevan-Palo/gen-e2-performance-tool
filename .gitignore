@@ -7,3 +7,8 @@ projects/*
 
 # Do not commit packaged archives
 perf-harness*.zip
+
+# Tool logs and Office lock files
+jmeter.log
+~$*
+.~*

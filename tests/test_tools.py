@@ -288,6 +288,16 @@ class TestReportAndPack(unittest.TestCase):
         import report; d = make_project(self.tmp, runs=[("r-load-5", "load", 5, "passed", 80)]); page, f = report.build(d, "r-load-5")
         st = {x["r"]["id"]: x["status"] for x in f["res"]}
         self.assertEqual(st["PR-01"], "Not measured at peak load"); self.assertEqual(st["PR-04"], "Deferred"); self.assertIn("deferred", f["vsub"]); self.assertEqual(f["vcls"], "warn")
+    def test_miss_below_peak_fails_and_names_the_crossed_threshold(self):
+        import report; d = make_project(self.tmp, runs=[("r-load-5", "load", 5, "thresholds_failed", 2500)]); sp = os.path.join(d, "runs", "r-load-5", "summary.json")
+        s = json.load(open(sp)); s["metrics"]["transaction_duration{transaction:T2}"]["thresholds"] = {"p(95)<2000": True, "p(99)<4000": False}
+        s["metrics"]["http_req_duration{api:API-004}"] = metric(900); s["root_group"] = {"checks": [{"name": "status is 2xx", "passes": 90, "fails": 10}]}
+        json.dump(s, open(sp, "w")); page, f = report.build(d, "r-load-5")
+        st = {x["r"]["id"]: x["status"] for x in f["res"]}
+        self.assertEqual((st["PR-01"], st["PR-03"]), ("Not met", "Not measured at peak load")); self.assertEqual(f["vcls"], "bad"); self.assertTrue(f["vtxt"].startswith("FAIL"))
+        joined = " ".join(f["findings"])
+        self.assertIn("2,500 ms", joined); self.assertIn("(PR-01)", joined); self.assertIn("25% over", joined); self.assertIn("API-004", joined); self.assertIn("'status is 2xx' failed 10 of 100", joined)
+        self.assertIn("What failed and why", page); self.assertIn("Targets missed", page)
     def test_report_lists_each_api_when_k6_exported_them(self):
         import report; d = make_project(self.tmp, runs=[("r-api", "load", 10, "passed", 80)]); sp = os.path.join(d, "runs", "r-api", "summary.json")
         s = json.load(open(sp)); s["metrics"]["http_req_duration{api:API-001}"] = metric(120); s["metrics"]["http_req_duration{api:API-004}"] = metric(300); s["metrics"]["http_reqs{api:API-004}"] = {"count": 42, "rate": 1}
@@ -307,10 +317,31 @@ class TestReportAndPack(unittest.TestCase):
         folder = [n for n in names if not n.endswith(".zip")][0]; self.assertTrue(any(n.endswith(".zip") for n in names))
         for f in ("index.html", "brd.html", "manifest.json"): self.assertTrue(os.path.exists(os.path.join(pack, folder, f)), f)
         self.assertIn("r2", folder)
+        self.assertIn(">PASS<", open(os.path.join(pack, folder, "index.html"), encoding="utf-8").read())
+        tool("testplan.py", d)
+        for f in (os.path.join(pack, folder, "index.html"), os.path.join(pack, folder, "brd.html"), os.path.join(pack, folder, "runs", "r2", "report.html"), os.path.join(d, "test-plan.html")):
+            pg = open(f, encoding="utf-8").read()   # PALO IT theme: inline wordmark and P-icon, one h1 in the header, no external images
+            self.assertIn("aria-label='PALO IT'", pg, f); self.assertIn("class='brand-foot'", pg, f); self.assertEqual(pg.count("<h1"), 1, f); self.assertNotIn("<img", pg, f)
         open(os.path.join(d, "runs", "r2", "k6-output.txt"), "a").write("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghij\n")
         rc, out = tool("clientpack.py", d); self.assertNotEqual(rc, 0); self.assertIn("Secret-like", out)
+    def test_dashboard_matches_report_and_writes_nothing(self):
+        import report
+        d = make_project(self.tmp, runs=[("r1", "smoke", 1, "passed", 50), ("r2", "load", 5, "passed", 80), ("r3", "load", 10, "thresholds_failed", 2500)])
+        before = sorted(os.path.join(r, f) for r, _, fs in os.walk(d) for f in fs)
+        rc, out = tool("dashboard.py", d); self.assertEqual(rc, 0, out); j = json.loads(out)
+        self.assertEqual(sorted(os.path.join(r, f) for r, _, fs in os.walk(d) for f in fs), before)
+        F = report.build(d, j["headline"]["run"])[1]
+        self.assertEqual(j["headline"]["title"], F["vtxt"]); self.assertEqual([x["status"] for x in j["headline"]["requirements"]], [x["status"] for x in F["res"]])
+        self.assertEqual(j["headline"]["run"], "r2"); self.assertEqual(j["headline"]["verdict"], "INCONCLUSIVE")
+        self.assertEqual([r["verdict"] for r in j["runs"]], ["INCONCLUSIVE", "INCONCLUSIVE", "FAIL"]); self.assertIn("Targets were first missed at 10 user(s)", " ".join(j["headline"]["breaking_points"]))
+        os.remove(os.path.join(d, "runs", "r2", "summary.json")); rc, out = tool("dashboard.py", d); self.assertEqual(rc, 0, out)
+        self.assertIsNone(next(r for r in json.loads(out)["runs"] if r["id"] == "r2")["verdict"])
     def test_status_walks_the_stages(self):
         d = make_project(self.tmp, runs=[]); rc, out = tool("status.py", d, "--json"); j = json.loads(out)
+        self.assertFalse(j["stages"][0]["done"]); self.assertIn("testplan.py", j["next"]["next"])
+        rc, out = tool("testplan.py", d); self.assertEqual(rc, 0, out)
+        self.assertTrue(os.path.exists(os.path.join(d, "test-plan.html")))
+        rc, out = tool("status.py", d, "--json"); j = json.loads(out)
         if shutil.which("pandoc"):
             self.assertFalse(j["stages"][0]["done"]); self.assertIn("brdexport.py", j["next"]["next"])
             rc, out = tool("brdexport.py", d); self.assertEqual(rc, 0, out); rc, out = tool("status.py", d, "--json"); j = json.loads(out)
@@ -326,6 +357,9 @@ class TestReportAndPack(unittest.TestCase):
         yaml.safe_dump(cfg, open(envp, "w"))
         rc, out = tool("status.py", d, "--json"); self.assertTrue(json.loads(out)["stages"][6]["done"], out)
         rc, out = tool("clientpack.py", d); self.assertEqual(rc, 0, out); self.assertTrue(any("r-miss" in n for n in os.listdir(os.path.join(d, "client-pack"))))
+        pk = os.path.join(d, "client-pack", [n for n in os.listdir(os.path.join(d, "client-pack")) if not n.endswith(".zip")][0], "index.html"); cover = open(pk, encoding="utf-8").read()
+        for s in ("FAIL", "Is the application ready", "What failed and why", "Recommendations", "Speed up T2", "Targets were first missed at 10 user(s)", "Highest load with no target missed: 1 user(s)", "<svg"):
+            self.assertIn(s, cover)
     def test_status_accepts_explicit_open_items_decision(self):
         d = make_project(self.tmp, runs=[])
         brd = os.path.join(d, "brd.yaml")
@@ -336,7 +370,7 @@ class TestReportAndPack(unittest.TestCase):
         j = json.loads(out)
         self.assertTrue(j["stages"][0]["done"] or shutil.which("pandoc"))
         if shutil.which("pandoc"):
-            tool("brdexport.py", d); rc, out = tool("status.py", d, "--json"); self.assertTrue(json.loads(out)["stages"][0]["done"])
+            tool("brdexport.py", d); tool("testplan.py", d); rc, out = tool("status.py", d, "--json"); self.assertTrue(json.loads(out)["stages"][0]["done"])
 
 
 class TestOrchestration(unittest.TestCase):
@@ -349,6 +383,7 @@ class TestOrchestration(unittest.TestCase):
         """A project whose stages 1-5 are done (target check recorded), in the state just before the smoke run."""
         d = make_project(self.tmp, **kw)
         if shutil.which("pandoc"): tool("brdexport.py", d)
+        tool("testplan.py", d)
         cat = os.path.join(d, "api-catalogue.yaml")
         write(os.path.join(d, "target-check.json"), json.dumps({"environment": "local", "calls_ok": 6, "calls_differ": 0, "calls_skipped": 0}))
         os.utime(os.path.join(d, "target-check.json"), (os.path.getmtime(cat) + 5,) * 2)
@@ -357,6 +392,7 @@ class TestOrchestration(unittest.TestCase):
     def set_env(self, d, **changes):
         p = os.path.join(d, "environments.yaml"); cfg = yaml.safe_load(open(p)); cfg["environments"]["local"].update(changes); yaml.safe_dump(cfg, open(p, "w"))
         if shutil.which("pandoc"): tool("brdexport.py", d)  # the Word file is rebuilt after any environment change
+        tool("testplan.py", d)
 
     def test_new_project_walks_the_early_gates(self):
         d = os.path.join(self.tmp, "projects", "AnyClient", "anyapp"); os.makedirs(os.path.join(d, "sources"))
@@ -385,6 +421,12 @@ class TestOrchestration(unittest.TestCase):
         write(os.path.join(d, "runs", "r-abort", "run.json"), json.dumps({"profile": "load", "vus": 5, "env": "local", "outcome": "aborted_by_threshold"}))
         rc, j = self.nxt(d); self.assertEqual((rc, j["gate"]), (2, "failed_run")); self.assertIn("will not retry", j["ask"])
 
+    def test_jmeter_engine_routes_to_the_jmeter_skills_and_tools(self):
+        d = self.ready(script=False); self.set_env(d, engine="jmeter")
+        rc, j = self.nxt(d); self.assertEqual((rc, j["stage"]["n"], j["skill"]), (1, 5, "jmeter-script-builder"))
+        add_jmeter(d); rc, j = self.nxt(d)
+        self.assertEqual((rc, j["stage"]["n"], j["skill"]), (1, 6, "jmeter-run")); self.assertIn("runjmeter.py", j["command"])
+
     def test_missed_targets_stop_unless_the_plan_allows_packing(self):
         d = self.ready(runs=[("20260101T000000Z-local-smoke-1vu", "smoke", 1, "passed", 50), ("r-miss", "load", 5, "thresholds_failed", 2500)])
         t = os.path.getmtime(os.path.join(d, "k6", "script.js")) + 5
@@ -396,6 +438,7 @@ class TestOrchestration(unittest.TestCase):
         d = make_project(self.tmp, runs=[("r1", "smoke", 1, "passed", 50), ("r2", "load", 10, "passed", 80)])
         self.assertEqual(tool("report.py", d, "--run", "r2")[0], 0); self.assertEqual(tool("clientpack.py", d)[0], 0)
         if shutil.which("pandoc"): tool("brdexport.py", d)
+        tool("testplan.py", d)
         write(os.path.join(d, "target-check.json"), json.dumps({"environment": "local", "calls_ok": 6, "calls_differ": 0, "calls_skipped": 0}))
         os.utime(os.path.join(d, "target-check.json"), (os.path.getmtime(os.path.join(d, "api-catalogue.yaml")) + 5,) * 2)
         t = os.path.getmtime(os.path.join(d, "k6", "script.js")) + 5
@@ -470,6 +513,24 @@ apis:
         e = yaml.safe_load(open(p))["environments"]["t"]; self.assertEqual(e["verified"]["note"], "ok"); self.assertEqual(e["max_vus"], 5)
 
 
+class TestRunLoad(unittest.TestCase):
+    """Non-local paths of runload.py must not bypass the run guards."""
+    def setUp(self): self.tmp = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.tmp)
+    def project(self, runs=(), **env):
+        d = make_project(tempfile.mkdtemp(dir=self.tmp), runs=runs); p = os.path.join(d, "environments.yaml")
+        cfg = yaml.safe_load(open(p)); cfg["environments"]["local"].update(env); yaml.safe_dump(cfg, open(p, "w")); return d
+    def test_kubernetes_is_refused(self):
+        d = self.project(engine="k6", execution_mode="kubernetes")
+        rc, out = tool("runload.py", d, "--profile", "smoke"); self.assertNotEqual(rc, 0); self.assertIn("Kubernetes execution is not built", out)
+        self.assertFalse(os.path.exists(os.path.join(d, "runs")))
+    def test_gatling_uses_the_shared_guards(self):
+        d = self.project(engine="gatling")
+        rc, out = tool("runload.py", d, "--profile", "load", "--vus", "2"); self.assertNotEqual(rc, 0); self.assertIn("smoke run is required", out)
+        d = self.project(runs=[("20260101T000000Z-local-smoke-1vu", "smoke", 1, "passed", 50)], engine="gatling")
+        rc, out = tool("runload.py", d, "--profile", "load", "--vus", "10", "--force-step"); self.assertNotIn("too big a step", out)
+        rc, out = tool("runload.py", d, "--profile", "load", "--vus", "10"); self.assertNotEqual(rc, 0); self.assertIn("too big a step", out)
+        rc, out = tool("runload.py", d, "--profile", "load", "--vus", "5", "--steady", "20m"); self.assertNotEqual(rc, 0); self.assertIn("max_run_minutes", out)
+
 @unittest.skipUnless(K6, "k6 is not installed")
 class TestRunGuards(unittest.TestCase):
     def setUp(self): self.tmp = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.tmp); self.env = {"K6_BIN": K6}
@@ -481,6 +542,133 @@ class TestRunGuards(unittest.TestCase):
         d = make_project(self.tmp, runs=[("20260101T000000Z-local-smoke-1vu", "smoke", 1, "passed", 50)])
         rc, out = tool("runk6.py", d, "--profile", "load", "--vus", "10", env=self.env); self.assertNotEqual(rc, 0); self.assertIn("too big a step", out)
         rc, out = tool("runk6.py", d, "--profile", "load", "--vus", "50", env=self.env); self.assertNotEqual(rc, 0)
+
+
+JMETER = os.environ.get("JMETER_BIN") or shutil.which("jmeter")
+JSKELETON = os.path.join(ROOT, ".github", "skills", "jmeter-script-builder", "reference-skeleton.jmx")
+JMAP = """
+requirements:
+  - {requirement: PR-01, metric: "transaction_duration{transaction:T2}", threshold: "p(95)<2000"}
+  - {requirement: PR-02, metric: "transaction_duration{transaction:T2}", threshold: "p(99)<4000"}
+  - {requirement: PR-03, metric: http_req_failed, threshold: "rate<0.01"}
+abort:
+  - {metric: http_req_failed, threshold: "rate<0.02", delay: 1m}
+  - {metric: "transaction_duration{transaction:T2}", threshold: "p(95)<6000", delay: 2m}
+"""
+JTL_HEAD = "timeStamp,elapsed,label,responseCode,responseMessage,threadName,dataType,success,failureMessage,bytes,sentBytes,grpThreads,allThreads,URL,Latency,IdleTime,Connect\n"
+
+def add_jmeter(d):
+    """The reference JMeter plan for make_project's catalogue (which uses GET for every call)."""
+    s = open(JSKELETON, encoding="utf-8").read().replace('name="HTTPSampler.method">QUERY<', 'name="HTTPSampler.method">GET<')
+    write(os.path.join(d, "jmeter", "test-plan.jmx"), s); write(os.path.join(d, "jmeter", "requirement-map.yaml"), JMAP)
+
+def jtl_row(ts, ms, label, code="200", ok=True, fail="", threads=2):
+    return f'{ts},{ms},{label},{code},{"OK" if ok else "Too Many Requests"},users 1-1,text,{str(ok).lower()},{fail},100,50,{threads},{threads},http://h/x,1,0,0\n'
+
+
+class TestJMeterCheck(unittest.TestCase):
+    def setUp(self): self.tmp = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.tmp); self.d = make_project(self.tmp, script=False); add_jmeter(self.d)
+    def test_reference_skeleton_passes(self): rc, out = tool("jmetercheck.py", self.d); self.assertEqual(rc, 0, out)
+    def test_literal_url_missing_and_unsafe_api_fail(self):
+        p = os.path.join(self.d, "jmeter", "test-plan.jmx"); s = open(p).read()
+        open(p, "w").write(s.replace('testname="API-006"', 'testname="API-099"').replace("${BASE_URL}/brands", "https://evil.example.com/brands"))
+        cat = yaml.safe_load(open(os.path.join(self.d, "api-catalogue.yaml"))); cat["apis"][4]["safe_to_load"] = "no"; yaml.safe_dump(cat, open(os.path.join(self.d, "api-catalogue.yaml"), "w"))
+        rc, out = tool("jmetercheck.py", self.d); self.assertEqual(rc, 1)
+        for x in ("Literal URL", "Catalogue API API-006 is not called", "'API-099' is not named after a catalogue API id", "API-005 is safe_to_load=no"): self.assertIn(x, out)
+    def test_wrong_threshold_and_missing_abort_rules_fail(self):
+        write(os.path.join(self.d, "jmeter", "requirement-map.yaml"), JMAP.split("abort:")[0].replace("p(99)<4000", "p(99)<9000"))
+        rc, out = tool("jmetercheck.py", self.d); self.assertEqual(rc, 1); self.assertIn("PR-02", out); self.assertIn("No abort: rules", out)
+
+
+class TestJMeterResults(unittest.TestCase):
+    def setUp(self): self.tmp = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.tmp)
+    def jtl(self, path):
+        rows = [jtl_row(1000, 30, "setup: collect ids", threads=1)]
+        for i in range(20):
+            t = 2000 + i * 100
+            rows += [jtl_row(t, 100 + i, "API-001"), jtl_row(t, 120, "T1")]
+            rows += [jtl_row(t, 1000 + i * 100, "API-004"), jtl_row(t, 1000 + i * 100, "T2")]
+        rows += [jtl_row(5000, 5, "API-002", code="429", ok=False, fail="status is 2xx")]
+        write(path, JTL_HEAD + "".join(rows))
+
+    def test_jtl_becomes_a_k6_style_summary_with_thresholds(self):
+        import runjmeter
+        p = os.path.join(self.tmp, "results.jtl"); self.jtl(p); full = open(p).read(); open(p, "w").write(full[:len(JTL_HEAD) + 30])
+        r = runjmeter.JtlReader(p); self.assertEqual(r.read(), [])  # a half-written line is kept until JMeter finishes it
+        open(p, "w").write(full); rows = r.read(); self.assertEqual(len(rows), 82)
+        rules = [("transaction_duration{transaction:T2}", "p(95)<2000"), ("transaction_duration{transaction:T1}", "p(95)<2000"), ("http_req_failed", "rate<0.01"), runjmeter.BLOCKED_RULE]
+        s = runjmeter.summarise(rows, {"T1", "T2", "T3"}, "load", rules); M = s["metrics"]
+        self.assertAlmostEqual(M["transaction_duration{transaction:T2}"]["p(95)"], 2805.0); self.assertEqual(M["transaction_duration{transaction:T2}"]["thresholds"], {"p(95)<2000": True})
+        self.assertEqual(M["transaction_duration{transaction:T1}"]["thresholds"], {"p(95)<2000": False})
+        self.assertEqual(M["http_reqs"]["count"], 42); self.assertEqual(M["http_reqs{api:API-004}"]["count"], 20); self.assertNotIn("http_reqs{api:setup: collect ids}", M)
+        self.assertAlmostEqual(M["http_req_failed"]["value"], 1 / 42); self.assertTrue(M["http_req_failed"]["thresholds"]["rate<0.01"])
+        self.assertEqual(M["blocked_responses"]["count"], 1); self.assertTrue(M["blocked_responses"]["thresholds"]["count<1"])
+        self.assertEqual(M["iterations"]["count"], 40); self.assertEqual(M["vus_max"]["value"], 2)
+        self.assertEqual(s["root_group"]["checks"]["status is 2xx"]["fails"], 1)
+
+    def test_report_and_pack_read_a_jmeter_run(self):
+        import runjmeter, report
+        d = make_project(self.tmp, script=False); add_jmeter(d)
+        for rid, profile, vus in (("r-smoke", "smoke", 1), ("r-load", "load", 10)):
+            rd = os.path.join(d, "runs", rid); self.jtl(os.path.join(rd, "results.jtl"))
+            rows = runjmeter.JtlReader(os.path.join(rd, "results.jtl")).read()
+            req, abort = __import__("jmetercheck").read_map(d)
+            write(os.path.join(rd, "summary.json"), json.dumps(runjmeter.summarise(rows, {"T1", "T2", "T3"}, profile, [(m["metric"], m["threshold"]) for m in req + abort] + [runjmeter.BLOCKED_RULE])))
+            write(os.path.join(rd, "jmeter-output.txt"), "summary = 42\n")
+            write(os.path.join(rd, "run.json"), json.dumps({"run_id": rid, "engine": "jmeter", "profile": profile, "vus": vus, "ramp_up": "30s", "steady": "3m", "ramp_down": "0s", "env": "local", "env_type": "local",
+                "authorisation": "not_required", "target": "http://127.0.0.1:1", "start_utc": "2026-01-01T00:00:00Z", "end_utc": "2026-01-01T00:05:00Z", "tool_version": "Apache JMeter 5.6.3",
+                "exit_code": 0, "outcome": "thresholds_failed", "command": "jmeter -n", "output_file": "jmeter-output.txt", "notes": ["JMeter's standard Thread Group has no ramp-down."],
+                "monitoring": {"source": "none", "status": "none", "samples": 0, "note": ""}}))
+        page, f = report.build(d, "r-load")
+        st = {x["r"]["id"]: x["status"] for x in f["res"]}; self.assertEqual((st["PR-01"], st["PR-03"]), ("Not met", "Not met"))
+        for x in ("Apache JMeter 5.6.3", "has no ramp-down", "results.jtl", "jmeter-output.txt", "JMeter code", "status is 2xx&#x27; failed 1 of 42"): self.assertIn(x, page)
+        self.assertNotIn("k6", re.sub(r"k6_metric|<style>.*?</style>", "", page, flags=re.S).replace("k6 charts", ""))
+        p = os.path.join(d, "environments.yaml"); cfg = yaml.safe_load(open(p))
+        cfg["environments"]["local"]["run_plan"] = {"approved_note": "QA lead in chat", "load_steps": [10], "pack_if_targets_missed": True}; yaml.safe_dump(cfg, open(p, "w"))
+        rc, out = tool("clientpack.py", d); self.assertEqual(rc, 0, out)
+        pack = [n for n in os.listdir(os.path.join(d, "client-pack")) if not n.endswith(".zip")][0]
+        self.assertTrue(os.path.exists(os.path.join(d, "client-pack", pack, "runs", "r-load", "results.jtl")))
+        self.assertEqual(json.load(open(os.path.join(d, "client-pack", pack, "manifest.json")))["tool"], "Apache JMeter 5.6.3")
+
+
+class _JH(BaseHTTPRequestHandler):
+    blocked = ()
+    def log_message(self, *a): pass
+    def _r(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0)); b = json.dumps({"data": [{"id": "a1"}, {"id": "a2"}]}).encode()
+        self.send_response(429 if self.path in self.blocked else 200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    do_GET = do_POST = do_QUERY = _r
+
+
+@unittest.skipUnless(JMETER, "JMeter is not installed")
+class TestRunJMeter(unittest.TestCase):
+    def setUp(self): self.tmp = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.tmp)
+    def project(self, blocked=()):
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), type("H", (_JH,), {"blocked": blocked})); threading.Thread(target=srv.serve_forever, daemon=True).start(); self.addCleanup(srv.shutdown)
+        d = make_project(self.tmp, script=False); add_jmeter(d); p = os.path.join(d, "environments.yaml"); s = open(p).read()
+        open(p, "w").write(s.replace("http://127.0.0.1:1", f"http://127.0.0.1:{srv.server_address[1]}")); return d
+    def run_json(self, d, profile):
+        r = sorted(x for x in os.listdir(os.path.join(d, "runs")) if f"-{profile}-" in x)[-1]; return r, json.load(open(os.path.join(d, "runs", r, "run.json")))
+
+    def test_smoke_then_load_pass_and_are_reported(self):
+        d = self.project()
+        rc, out = tool("runjmeter.py", d, "--profile", "load", "--vus", "2"); self.assertNotEqual(rc, 0); self.assertIn("smoke run is required", out)
+        rc, out = tool("runjmeter.py", d, "--profile", "smoke"); self.assertEqual(rc, 0, out)
+        rid, run = self.run_json(d, "smoke"); rd = os.path.join(d, "runs", rid)
+        self.assertEqual((run["outcome"], run["engine"]), ("passed", "jmeter")); self.assertTrue(run["tool_version"].startswith("Apache JMeter"))
+        M = json.load(open(os.path.join(rd, "summary.json")))["metrics"]
+        for t in ("T1", "T2", "T3"): self.assertIn(f"transaction_duration{{transaction:{t}}}", M)
+        self.assertEqual(M["http_req_failed"]["value"], 0); self.assertTrue(os.path.exists(os.path.join(rd, "report.html")))
+        rc, out = tool("runjmeter.py", d, "--profile", "load", "--vus", "2", "--ramp-up", "1s", "--steady", "4s", "--ramp-down", "30s"); self.assertEqual(rc, 0, out)
+        rid, run = self.run_json(d, "load")
+        self.assertEqual((run["outcome"], run["ramp_down"]), ("passed", "0s")); self.assertTrue(any("no ramp-down" in n for n in run["notes"]))
+        self.assertEqual(json.load(open(os.path.join(d, "runs", rid, "summary.json")))["metrics"]["vus_max"]["value"], 2)
+
+    def test_blocked_response_fails_the_run(self):
+        d = self.project(blocked=("/brands",))
+        rc, out = tool("runjmeter.py", d, "--profile", "smoke"); self.assertEqual(rc, 1, out)
+        rid, run = self.run_json(d, "smoke"); self.assertIn(run["outcome"], ("aborted_by_threshold", "thresholds_failed"))
+        self.assertIn("Blocked or throttled", open(os.path.join(d, "runs", rid, "report.html"), encoding="utf-8").read())
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -574,6 +762,9 @@ class TestIntakeDiscoveryAndTestPlan(unittest.TestCase):
             plan_file = proj / "test-plan.md"
             self.assertTrue(plan_file.exists())
             self.assertIn("Performance Test Plan", plan_file.read_text(encoding="utf-8"))
+            html_file = proj / "test-plan.html"
+            self.assertTrue(html_file.exists())
+            self.assertIn("<table>", html_file.read_text(encoding="utf-8"))
 
             st_after = status_tool.check_discovery_and_plan_artifacts(proj)
             self.assertTrue(st_after["test_plan_exists"])

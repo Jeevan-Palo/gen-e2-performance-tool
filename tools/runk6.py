@@ -18,17 +18,14 @@ def secs(s):
 def utcnow(): return datetime.datetime.now(datetime.timezone.utc)
 def iso(t): return t.strftime("%Y-%m-%dT%H:%M:%SZ")
 
-def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("project"); ap.add_argument("--profile", required=True, choices=["smoke", "load"])
+def parse_args(doc):
+    ap = argparse.ArgumentParser(description=doc); ap.add_argument("project"); ap.add_argument("--profile", required=True, choices=["smoke", "load"])
     ap.add_argument("--vus", type=int, default=5); ap.add_argument("--ramp-up", default="30s"); ap.add_argument("--steady", default="3m")
     ap.add_argument("--ramp-down", default="30s"); ap.add_argument("--force-step", action="store_true"); ap.add_argument("--env"); ap.add_argument("--open", action="store_true")
-    a = ap.parse_args(); d = a.project.rstrip("/")
-    k6 = shutil.which("k6") or os.environ.get("K6_BIN")
-    if not k6: sys.exit("k6 is not installed. Tell the user; on macOS the command is: brew install k6 (run it only with the user's approval).")
-    k6ver = subprocess.run([k6, "version"], capture_output=True, text=True).stdout.strip()
-    script = os.path.join(d, "k6", "script.js")
-    chk = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "k6check.py"), d], capture_output=True, text=True, env={**os.environ, "K6_BIN": k6})
-    if chk.returncode != 0: sys.exit("k6check failed, not running:\n" + chk.stdout)
+    return ap.parse_args()
+
+def guard(d, a):
+    """The run guards shared by runk6.py and runjmeter.py. Returns (env_name, env, auth, base_url, cap_vus, vus) or exits with the reason."""
     ename, env = envconf.get_env(d, a.env)
     if env is None: sys.exit(f"No environments.yaml, or unknown environment '{a.env or ''}'. Define it in {envconf.FILE} (template: templates/environments.template.yaml).")
     P, _ = envconf.problems(yaml.safe_load(open(envconf.path(d), encoding="utf-8")))
@@ -55,12 +52,11 @@ def main():
         limit = 5 if best == 0 else best * 2
         if a.vus > limit and not a.force_step:
             sys.exit(f"{a.vus} users is too big a step (limit now {limit}: first load run max 5, then at most 2x the highest passed run). Step up gradually, or the user can approve --force-step.")
-    vus = 1 if a.profile == "smoke" else a.vus
-    rid = f"{utcnow().strftime('%Y%m%dT%H%M%SZ')}-{ename}-{a.profile}-{vus}vu"
-    rd = os.path.join(runs_dir, rid); os.makedirs(rd)
-    cmd = [k6, "run", "-e", f"BASE_URL={base}", "-e", f"PROFILE={a.profile}", "-e", f"MAX_VUS={min(vus, cap_vus)}", "-e", f"RAMP_UP={a.ramp_up}", "-e", f"STEADY={a.steady}",
-           "-e", f"RAMP_DOWN={a.ramp_down}", "--summary-export", os.path.join(rd, "summary.json"), "--summary-trend-stats", "avg,min,med,max,p(90),p(95),p(99)", script]
-    mon_cfg = env.get("monitoring") or {}; mon_src = mon_cfg.get("source", "none"); sampler = None; mon_status, mon_note = "none", ""
+    return ename, env, auth, base, cap_vus, (1 if a.profile == "smoke" else a.vus)
+
+def monitoring_preflight(env):
+    """Check the environment's monitoring source before a run. Returns (config, source, status, note); status 'ready' means start a DockerSampler."""
+    mon_cfg = env.get("monitoring") or {}; mon_src = mon_cfg.get("source", "none"); mon_status, mon_note = "none", ""
     if mon_src == "docker_stats":
         import monitor
         ok, why = monitor.docker_ready(mon_cfg.get("containers") or [])
@@ -69,21 +65,54 @@ def main():
     elif mon_src != "none":
         mon_status, mon_note = "not_built", f"collector for '{mon_src}' is not built yet"
         print(f"MONITORING: source '{mon_src}' is configured but its collector is not built yet; nothing is collected")
+    return mon_cfg, mon_src, mon_status, mon_note
+
+def monitoring_finish(sampler, a, rd, mon_status, mon_note, window=None):
+    """Stop the sampler and save monitoring.json. Returns (samples, status, note)."""
+    if not sampler: return 0, mon_status, mon_note
+    win = window or ([secs(a.ramp_up), secs(a.ramp_up) + secs(a.steady)] if a.profile == "load" else None)
+    mdata = sampler.stop(win); n = len(mdata["samples"]); note = "; ".join(mdata["errors"])
+    json.dump(mdata, open(os.path.join(rd, "monitoring.json"), "w"), indent=1)
+    print(f"MONITORING: {n} samples saved in monitoring.json" + (f" (warnings: {note})" if note else ""))
+    return n, mdata["status"], note
+
+def build_report(d, rid, rd, open_it):
+    """Build report.html after every run (also aborted ones); a report problem never changes the run outcome."""
+    rp = os.path.join(rd, "report.html")
+    if not os.path.exists(os.path.join(rd, "summary.json")): print("REPORT: skipped, the run wrote no summary.json"); return
+    r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "report.py"), d, "--run", rid], capture_output=True, text=True)
+    if r.returncode == 0 and os.path.exists(rp):
+        print(f"REPORT: {rp}")
+        if open_it:
+            import webbrowser; webbrowser.open("file://" + os.path.abspath(rp))
+    else: print("REPORT: could not be built: " + ((r.stderr or r.stdout).strip().splitlines() or ["no output"])[-1][:200])
+
+def main():
+    a = parse_args(__doc__); d = a.project.rstrip("/")
+    k6 = shutil.which("k6") or os.environ.get("K6_BIN")
+    if not k6: sys.exit("k6 is not installed. Tell the user; on macOS the command is: brew install k6 (run it only with the user's approval).")
+    k6ver = subprocess.run([k6, "version"], capture_output=True, text=True).stdout.strip()
+    script = os.path.join(d, "k6", "script.js")
+    chk = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "k6check.py"), d], capture_output=True, text=True, env={**os.environ, "K6_BIN": k6})
+    if chk.returncode != 0: sys.exit("k6check failed, not running:\n" + chk.stdout)
+    ename, env, auth, base, cap_vus, vus = guard(d, a)
+    runs_dir = os.path.join(d, "runs")
+    rid = f"{utcnow().strftime('%Y%m%dT%H%M%SZ')}-{ename}-{a.profile}-{vus}vu"
+    rd = os.path.join(runs_dir, rid); os.makedirs(rd)
+    cmd = [k6, "run", "-e", f"BASE_URL={base}", "-e", f"PROFILE={a.profile}", "-e", f"MAX_VUS={min(vus, cap_vus)}", "-e", f"RAMP_UP={a.ramp_up}", "-e", f"STEADY={a.steady}",
+           "-e", f"RAMP_DOWN={a.ramp_down}", "--summary-export", os.path.join(rd, "summary.json"), "--summary-trend-stats", "avg,min,med,max,p(90),p(95),p(99)", script]
+    mon_cfg, mon_src, mon_status, mon_note = monitoring_preflight(env); sampler = None
     print(f"Run {rid} -> {ename} {base}  ({a.profile}, {vus} user(s)), authorisation: {auth}"); start = utcnow()
     out = open(os.path.join(rd, "k6-output.txt"), "w", encoding="utf-8"); text = []
     kenv = dict(os.environ)
     if a.profile == "load":  # k6's built-in dashboard: live at http://localhost:5665 during the run, saved as dashboard.html (skipped by k6 for very short runs)
         kenv["K6_WEB_DASHBOARD"] = "true"; kenv["K6_WEB_DASHBOARD_EXPORT"] = os.path.join(rd, "dashboard.html")
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=kenv)
-    if mon_status == "ready": sampler = monitor.DockerSampler(mon_cfg.get("containers") or [], mon_cfg.get("interval_seconds", 5), pid=p.pid).start()
+    if mon_status == "ready":
+        import monitor; sampler = monitor.DockerSampler(mon_cfg.get("containers") or [], mon_cfg.get("interval_seconds", 5), pid=p.pid).start()
     for line in p.stdout: print(line, end=""); out.write(line); text.append(line)
     rc = p.wait(); end = utcnow(); out.close(); txt = "".join(text)
-    mon_samples = 0
-    if sampler:
-        win = [secs(a.ramp_up), secs(a.ramp_up) + secs(a.steady)] if a.profile == "load" else None
-        mdata = sampler.stop(win); mon_samples = len(mdata["samples"]); mon_status = mdata["status"]; mon_note = "; ".join(mdata["errors"])
-        json.dump(mdata, open(os.path.join(rd, "monitoring.json"), "w"), indent=1)
-        print(f"MONITORING: {mon_samples} samples saved in monitoring.json" + (f" (warnings: {mon_note})" if mon_note else ""))
+    mon_samples, mon_status, mon_note = monitoring_finish(sampler, a, rd, mon_status, mon_note)
     outcome = "passed" if rc == 0 else ("aborted_by_threshold" if rc == 99 and "stopping test prematurely" in txt else "thresholds_failed" if rc == 99 else "error")
     run = {"run_id": rid, "profile": a.profile, "vus": vus, "ramp_up": a.ramp_up, "steady": a.steady, "ramp_down": a.ramp_down, "env": ename, "env_type": env.get("type"), "authorisation": auth, "target": base,
            "start_utc": iso(start), "end_utc": iso(end), "k6_version": k6ver, "exit_code": rc, "outcome": outcome,
@@ -91,16 +120,7 @@ def main():
     run["monitoring"] = {"source": mon_src, "status": mon_status, "samples": mon_samples, "note": mon_note}
     json.dump(run, open(os.path.join(rd, "run.json"), "w"), indent=2)
     print(f"\nOUTCOME: {outcome} (k6 exit {rc}). Window {run['start_utc']} to {run['end_utc']}. Saved in {rd}")
-    # the report is built automatically after every run (also aborted ones); a report problem never changes the run outcome
-    rp = os.path.join(rd, "report.html")
-    if os.path.exists(os.path.join(rd, "summary.json")):
-        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "report.py"), d, "--run", rid], capture_output=True, text=True)
-        if r.returncode == 0 and os.path.exists(rp):
-            print(f"REPORT: {rp}")
-            if a.open:
-                import webbrowser; webbrowser.open("file://" + os.path.abspath(rp))
-        else: print("REPORT: could not be built: " + (r.stderr or r.stdout).strip().splitlines()[-1][:200])
-    else: print("REPORT: skipped, k6 wrote no summary.json for this run")
+    build_report(d, rid, rd, a.open)
     sys.exit(0 if rc == 0 else 1)
 
 if __name__ == "__main__": main()

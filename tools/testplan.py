@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""Generate a versioned Performance Test Plan (test-plan.md) from project artifacts."""
+"""Generate a versioned Performance Test Plan (test-plan.md and test-plan.html) from project artifacts."""
 
 from __future__ import annotations
 
 import argparse
+import html
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import brand  # noqa: E402
 
 
 def _load_yaml(path: Path) -> dict:
@@ -25,6 +29,50 @@ def _fmt_list(items: object, fallback: str = "None specified") -> str:
     if isinstance(items, str) and items.strip():
         return items.strip()
     return fallback
+
+
+def _inline(text: str) -> str:
+    t = html.escape(text)
+    t = re.sub(r"`([^`]+)`", r"<code>\1</code>", t)
+    return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", t)
+
+
+def markdown_to_html(md: str, title: str) -> str:
+    """Minimal converter for the plan's own markdown (headings, bullets, tables, rules)."""
+    out: list[str] = []
+    lines = md.splitlines()
+    i = 1 if lines and lines[0].startswith("# ") else 0  # the title line becomes the page header
+    while i < len(lines):
+        ln = lines[i]
+        if ln.startswith("|"):
+            rows = []
+            while i < len(lines) and lines[i].startswith("|"):
+                rows.append([c.strip() for c in lines[i].strip().strip("|").split("|")])
+                i += 1
+            rows = [r for r in rows if not all(re.fullmatch(r":?-+:?", c) for c in r)]
+            out.append("<table>")
+            for n, r in enumerate(rows):
+                tag = "th" if n == 0 else "td"
+                out.append("<tr>" + "".join(f"<{tag}>{_inline(c)}</{tag}>" for c in r) + "</tr>")
+            out.append("</table>")
+            continue
+        if ln.startswith("- ") or ln.startswith("  - "):
+            out.append("<ul>")
+            while i < len(lines) and (lines[i].startswith("- ") or lines[i].startswith("  - ")):
+                out.append(f"<li>{_inline(lines[i].strip()[2:])}</li>")
+                i += 1
+            out.append("</ul>")
+            continue
+        m = re.match(r"(#{1,3}) (.*)", ln)
+        if m:
+            out.append(f"<h{len(m.group(1))}>{_inline(m.group(2))}</h{len(m.group(1))}>")
+        elif ln.strip() == "---":
+            out.append("<hr>")
+        elif ln.strip():
+            out.append(f"<p>{_inline(ln)}</p>")
+        i += 1
+    body = "\n".join(out).replace("<table>", "<div class='wrap'><table>").replace("</table>", "</table></div>")
+    return brand.page(title, title, "\n" + body + "\n", eyebrow="Performance test plan") + "\n"
 
 
 def build_test_plan(project_dir: Path, version: str = "v0.1") -> Path:
@@ -151,6 +199,8 @@ def build_test_plan(project_dir: Path, version: str = "v0.1") -> Path:
 
     out_path = project_dir / "test-plan.md"
     out_path.write_text(content, encoding="utf-8")
+    first = content.splitlines()[0].lstrip("# ")
+    (project_dir / "test-plan.html").write_text(markdown_to_html(content, first), encoding="utf-8")
     return out_path
 
 
@@ -172,7 +222,7 @@ def main() -> int:
         return 1
 
     out = build_test_plan(p, version=args.version)
-    print(f"Wrote {out}")
+    print(f"Wrote {out} and {out.with_suffix('.html')}")
     return 0
 
 

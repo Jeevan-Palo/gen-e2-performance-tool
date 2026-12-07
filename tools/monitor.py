@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Server-side monitoring during a run.
 Sources (set per environment in environments.yaml, monitoring.source):
-  docker_stats  built: samples CPU and memory of the listed Docker containers while the run is in progress (and of k6 itself)
-  azure | dynatrace | client_apm   not built yet: runk6 says so and collects nothing
+  docker_stats  built: samples CPU and memory of the listed Docker containers while the run is in progress (and of the load tool itself, k6 or JMeter)
+  azure | dynatrace | client_apm   not built yet: runk6/runjmeter say so and collect nothing
 Usage: python tools/monitor.py check <project_dir>     one quick sample of the configured containers (preflight)
 CPU % follows Docker's convention: 100% = one full core (can exceed 100 on several cores).
 """
@@ -87,8 +87,8 @@ def summarise(samples, window):
     return out
 
 class DockerSampler:
-    def __init__(self, containers, interval=5, pid=None):
-        self.containers, self.interval, self.pid = list(containers), max(2, int(interval)), pid
+    def __init__(self, containers, interval=5, pid=None, label="k6 (load generator)"):
+        self.containers, self.interval, self.pid, self.label = list(containers), max(2, int(interval)), pid, label
         self.samples, self.errors, self.t0 = [], [], None
         self._stop = threading.Event(); self._th = threading.Thread(target=self._loop, daemon=True)
     def start(self): self.t0 = time.time(); self._th.start(); return self
@@ -103,7 +103,7 @@ class DockerSampler:
             if self.pid:
                 cs, now = cpu_seconds(self.pid), time.time()
                 if cs is not None and last_cpu is not None and now > last_cpu[1]:
-                    self.samples.append({"t_s": round(now - self.t0, 1), "series": "k6 (load generator)", "cpu_pct": round(max(0.0, (cs - last_cpu[0]) / (now - last_cpu[1]) * 100), 1), "mem_mib": rss_mib(self.pid), "mem_pct": None})
+                    self.samples.append({"t_s": round(now - self.t0, 1), "series": self.label, "cpu_pct": round(max(0.0, (cs - last_cpu[0]) / (now - last_cpu[1]) * 100), 1), "mem_mib": rss_mib(self.pid), "mem_pct": None})
                 if cs is not None: last_cpu = (cs, now)
             self._stop.wait(max(0.0, self.interval - (time.time() - began)))
     def stop(self, steady_window=None):

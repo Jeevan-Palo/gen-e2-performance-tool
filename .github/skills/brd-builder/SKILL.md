@@ -20,5 +20,6 @@ description: Turn brd.yaml into the structured Business Requirements Document fo
 ## Do not
 - Do not add requirements, targets or sections that the sources and user answers do not support.
 - Do not fill the Approval table.
+- The test plan is mandatory once the BRD is done: run `python tools/testplan.py <project>` (writes `test-plan.md` and `test-plan.html`); stage 1 is not done without both. Never hand-edit them.
 - Do not produce PDF or Word by retyping the content. Word comes only from `tools/brdexport.py`.
 - Do not fill the sign-off table of the Word file, edit the .docx, or send it.

@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-"""Unified safe load runner supporting k6, JMeter, and Gatling across local and Kubernetes modes.
+"""Unified safe load runner for k6, JMeter and Gatling.
+Local k6 runs are handed to tools/runk6.py and local JMeter runs to tools/runjmeter.py (all guards, thresholds, monitoring and the report).
+Gatling runs use the same guards as runk6.py (authorisation, max_vus, max_run_minutes, smoke first, step rule); Gatling has no thresholds, monitoring or report yet.
+Kubernetes execution is not built: `kubectl apply` only submits a job and cannot tell whether the test passed, so it is refused.
 Usage: python tools/runload.py <project_dir> --profile smoke|load [--vus N] [--ramp-up 30s] [--steady 3m] [--ramp-down 30s] [--env NAME] [--force-step]
 Requires PyYAML.
 """
-import sys, os, re, json, shutil, subprocess, argparse, datetime, yaml
+import sys, os, json, shutil, subprocess, argparse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import envconf
+import envconf, runk6
 
-def secs(s):
-    m = re.fullmatch(r"(\d+)(s|m)", s)
-    if not m:
-        sys.exit(f"Bad duration '{s}', use e.g. 30s or 3m")
-    return int(m.group(1)) * (60 if m.group(2) == "m" else 1)
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 def main():
     ap = argparse.ArgumentParser()
@@ -33,8 +32,12 @@ def main():
     engine = str(a.engine or env.get("engine") or "k6").strip().lower()
     mode = str(a.mode or env.get("execution_mode") or "local").strip().lower()
 
-    if engine == "k6" and mode == "local":
-        cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "runk6.py"),
+    if mode == "kubernetes":
+        sys.exit("Kubernetes execution is not built: `kubectl apply` only submits the job, so the run outcome and UTC window cannot be recorded. "
+                 "Set execution_mode: local in environments.yaml, or run the job yourself outside the harness.")
+
+    if engine in ("k6", "jmeter"):
+        cmd = [sys.executable, os.path.join(HERE, "runk6.py" if engine == "k6" else "runjmeter.py"),
                d, "--profile", a.profile, "--vus", str(a.vus),
                "--ramp-up", a.ramp_up, "--steady", a.steady, "--ramp-down", a.ramp_down]
         if a.env:
@@ -43,47 +46,31 @@ def main():
             cmd.append("--force-step")
         sys.exit(subprocess.run(cmd).returncode)
 
-    if env.get("authorisation") == "not_confirmed":
-        sys.exit(f"Environment '{ename}': authorisation is 'not_confirmed', refusing to run.")
-    cap_vus = int(env.get("max_vus", 5))
-    vus = 1 if a.profile == "smoke" else a.vus
-    if vus > cap_vus and a.profile == "load":
-        sys.exit(f"{vus} users exceeds max_vus={cap_vus} of environment '{ename}'.")
-
-    chk = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "scriptcheck.py"), d, "--engine", engine])
+    ename, env, auth, base, cap_vus, vus = runk6.guard(d, a)
+    chk = subprocess.run([sys.executable, os.path.join(HERE, "scriptcheck.py"), d, "--engine", engine])
     if chk.returncode != 0:
         sys.exit("scriptcheck failed; aborting run.")
+    gbin = shutil.which("gatling.sh") or shutil.which("gatling")
+    if not gbin:
+        sys.exit("gatling binary not found on PATH.")
 
-    rid = f"{datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{ename}-{engine}-{a.profile}-{vus}vu"
+    rid = f"{runk6.utcnow().strftime('%Y%m%dT%H%M%SZ')}-{ename}-{engine}-{a.profile}-{vus}vu"
     rd = os.path.join(d, "runs", rid)
-    os.makedirs(rd, exist_ok=True)
-    base = str(env["base_url"]).rstrip("/")
-    total_sec = secs(a.ramp_up) + secs(a.steady) + secs(a.ramp_down)
-
-    if mode == "kubernetes":
-        manifest = os.path.join(d, engine, "k8s-load-job.yaml")
-        if not os.path.exists(manifest):
-            sys.exit(f"Missing Kubernetes job manifest: {manifest}")
-        cmd = ["kubectl", "apply", "-f", manifest]
-    elif engine == "jmeter":
-        jbin = shutil.which("jmeter")
-        if not jbin:
-            sys.exit("jmeter binary not found on PATH.")
-        cmd = [jbin, "-n", "-t", os.path.join(d, "jmeter", "test-plan.jmx"),
-               f"-JBASE_URL={base}", f"-JVUS={vus}", f"-JRAMP_UP={secs(a.ramp_up)}",
-               f"-JDURATION={total_sec}", "-l", os.path.join(rd, "results.jtl"),
-               "-e", "-o", os.path.join(rd, "html-report")]
-    elif engine == "gatling":
-        gbin = shutil.which("gatling.sh") or shutil.which("gatling")
-        if not gbin:
-            sys.exit("gatling binary not found on PATH.")
-        cmd = [gbin, "-sf", os.path.join(d, "gatling"), "-s", "LoadSimulation", "-rf", os.path.join(rd, "html-report")]
-
-    print(f"Run {rid} -> {ename} {base} ({engine}/{mode}, {vus} VU)")
-    rc = subprocess.run(cmd, env={**os.environ, "BASE_URL": base, "VUS": str(vus), "PROFILE": a.profile}).returncode
-    json.dump({"run_id": rid, "engine": engine, "mode": mode, "profile": a.profile, "vus": vus,
-               "env": ename, "target": base, "exit_code": rc,
-               "outcome": "passed" if rc == 0 else "error"}, open(os.path.join(rd, "run.json"), "w"), indent=2)
+    os.makedirs(rd)
+    cmd = [gbin, "-sf", os.path.join(d, "gatling"), "-s", "LoadSimulation", "-rf", os.path.join(rd, "html-report")]
+    print(f"Run {rid} -> {ename} {base} ({engine}, {vus} user(s)), authorisation: {auth}")
+    start = runk6.utcnow()
+    rc = subprocess.run(cmd, env={**os.environ, "BASE_URL": base, "VUS": str(min(vus, cap_vus)), "PROFILE": a.profile,
+                                  "RAMP_UP": a.ramp_up, "STEADY": a.steady, "RAMP_DOWN": a.ramp_down}).returncode
+    end = runk6.utcnow()
+    run = {"run_id": rid, "engine": engine, "profile": a.profile, "vus": vus, "ramp_up": a.ramp_up, "steady": a.steady, "ramp_down": a.ramp_down,
+           "env": ename, "env_type": env.get("type"), "authorisation": auth, "target": base, "start_utc": runk6.iso(start), "end_utc": runk6.iso(end),
+           "exit_code": rc, "outcome": "passed" if rc == 0 else "error", "command": " ".join(cmd),
+           "monitoring": {"source": "none", "status": "not_built", "samples": 0, "note": "monitoring is not built for Gatling runs"}}
+    with open(os.path.join(rd, "run.json"), "w") as f:
+        json.dump(run, f, indent=2)
+    print(f"\nOUTCOME: {run['outcome']} (gatling exit {rc}). Window {run['start_utc']} to {run['end_utc']}. Saved in {rd}")
+    print("REPORT: not built for Gatling; see html-report/ in the run folder.")
     sys.exit(0 if rc == 0 else 1)
 
 if __name__ == "__main__":

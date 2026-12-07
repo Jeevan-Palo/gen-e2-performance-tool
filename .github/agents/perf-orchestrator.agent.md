@@ -11,7 +11,7 @@ handoffs:
     agent: perf-discovery
     prompt: Do stage 3 for the project the orchestrator named. Respect the environment's authorisation and the discovery safety rules. Then report back.
     send: false
-  - label: k6 script (stage 5)
+  - label: Load script, k6 or JMeter (stage 5)
     agent: perf-scripter
     prompt: Do stage 5 for the project the orchestrator named. Do not run the script. Then report back.
     send: false

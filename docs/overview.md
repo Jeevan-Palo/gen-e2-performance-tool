@@ -7,7 +7,7 @@ A repeatable way to go from client documents to a tested k6 load run and a clien
 - **Instructions** ([.github/copilot-instructions.md](../.github/copilot-instructions.md)): the rules Copilot always follows.
 - **Prompts** ([.github/prompts/](../.github/prompts)): the slash commands. They are thin; the detail lives in the skills.
 - **Skills** ([.github/skills/](../.github/skills)): one guide per stage. [end-to-end](../.github/skills/end-to-end/SKILL.md) loops on `tools/next.py` and calls the others.
-- **Agents** ([.github/agents/](../.github/agents)): optional. `perf-orchestrator` hands each stage to `perf-intake`, `perf-discovery`, `perf-scripter` or `perf-runner`. The runner has no edit tool, so it cannot change run files, reports or the pack.
+- **Agents** ([.github/agents/](../.github/agents)): optional. `perf-orchestrator` hands each stage to `perf-intake`, `perf-discovery`, `perf-scripter` or `perf-runner`. The runner has no edit tool, so it cannot change run files, reports or the pack. `html-presenter` builds branded HTML slide decks and delivery plans with the `html-presentation` and Gen-e2 skills.
 - **Tools** ([tools/](../tools)): deterministic Python. `status.py` is the source of truth for which stage is done; `next.py` turns it into one next action and the human gates; `doctor.py` checks the machine.
 - **Projects** (`projects/<client>/<app>/`): one folder per client application with its sources, BRD, environments, catalogue, script, runs and pack.
 
@@ -15,13 +15,13 @@ A repeatable way to go from client documents to a tested k6 load run and a clien
 
 | # | Stage | Prompt or skill | Tool |
 |---|---|---|---|
-| 1 | BRD (intake, gap questions, Word file for the client) | `requirements-intake`, `brd-builder` | `brd.py`, `brdexport.py` |
+| 1 | BRD (intake, gap questions, Word file for the client, mandatory test plan) | `requirements-intake`, `brd-builder` | `brd.py`, `brdexport.py`, `testplan.py` |
 | 2 | Environment and authorisation | you fill `environments.yaml` | `envconf.py` |
 | 3 | API catalogue | `/build-catalogue`, `api-source-selector` and the catalogue skills | `catalogue.py` |
 | 4 | Target check (read-only) | `end-to-end` | `targetcheck.py` |
-| 5 | k6 script | `/build-script` | `k6check.py` |
-| 6 | Smoke run | `/run-test` | `runk6.py` |
-| 7 | Load runs and monitoring | `/run-test`, `monitoring-evidence` | `runk6.py`, `monitor.py` |
+| 5 | Load script (k6 or JMeter) | `/build-script` | `k6check.py` / `jmetercheck.py` |
+| 6 | Smoke run | `/run-test` | `runk6.py` / `runjmeter.py` |
+| 7 | Load runs and monitoring | `/run-test`, `monitoring-evidence` | `runk6.py` / `runjmeter.py`, `monitor.py` |
 | 8 | Report | `/build-report` | `report.py` |
 | 9 | Client pack | `/build-pack` | `clientpack.py` |
 
@@ -155,14 +155,14 @@ flowchart TD
 
     ST4 --> S5
 
-    subgraph ST5["Stage 5 - k6 script, never run here"]
+    subgraph ST5["Stage 5 - load script (k6 or JMeter), never run here"]
         direction TB
-        C5["COPILOT FILES<br/>prompt: /build-script<br/>skill: k6-script-builder<br/>agent: perf-scripter"]:::cop
+        C5["COPILOT FILES<br/>prompt: /build-script<br/>skill: k6-script-builder or jmeter-script-builder<br/>agent: perf-scripter"]:::cop
         F5a[("brd.yaml")]:::file
         F5b[("api-catalogue.yaml")]:::file
-        F5c[(".github/skills/k6-script-builder/reference-skeleton.js")]:::file
-        S5["tool: k6check.py"]:::stage
-        O5[("k6/script.js, k6/requirement-map.yaml")]:::out
+        F5c[("reference-skeleton.js (k6) or reference-skeleton.jmx (JMeter)")]:::file
+        S5["tool: k6check.py or jmetercheck.py"]:::stage
+        O5[("k6/script.js, k6/requirement-map.yaml<br/>or jmeter/test-plan.jmx, jmeter/requirement-map.yaml")]:::out
         C5 --- S5
         F5a --> S5
         F5b --> S5
@@ -174,12 +174,12 @@ flowchart TD
 
     subgraph ST6["Stage 6 - Smoke run, 1 user"]
         direction TB
-        C6["COPILOT FILES<br/>prompt: /run-test<br/>skill: k6-run<br/>agent: perf-runner"]:::cop
-        F6a[("k6/script.js")]:::file
+        C6["COPILOT FILES<br/>prompt: /run-test<br/>skill: k6-run or jmeter-run<br/>agent: perf-runner"]:::cop
+        F6a[("k6/script.js or jmeter/test-plan.jmx")]:::file
         F6b[("environments.yaml - base_url, max_vus, authorisation")]:::file
-        S6["tool: runk6.py --profile smoke"]:::stage
+        S6["tool: runk6.py or runjmeter.py --profile smoke"]:::stage
         G6{{"GATES: authorisation, failed_run"}}:::gate
-        O6[("runs/RUN-ID/ - run.json, summary.json, k6-output.txt, report.html")]:::out
+        O6[("runs/RUN-ID/ - run.json, summary.json, k6-output.txt or results.jtl, report.html")]:::out
         C6 --- S6
         F6a --> S6
         F6b --> S6
@@ -191,12 +191,12 @@ flowchart TD
 
     subgraph ST7["Stage 7 - Load runs and monitoring"]
         direction TB
-        C7["COPILOT FILES<br/>prompt: /run-test<br/>skills: k6-run, monitoring-evidence<br/>agent: perf-runner"]:::cop
+        C7["COPILOT FILES<br/>prompt: /run-test<br/>skills: k6-run or jmeter-run, monitoring-evidence<br/>agent: perf-runner"]:::cop
         F7a[("environments.yaml - run_plan, monitoring")]:::file
-        F7b[("k6/script.js")]:::file
-        S7["tools: runk6.py --profile load, monitor.py<br/>steps up to the peak, samples CPU and memory"]:::stage
+        F7b[("k6/script.js or jmeter/test-plan.jmx")]:::file
+        S7["tools: runk6.py or runjmeter.py --profile load, monitor.py<br/>steps up to the peak, samples CPU and memory"]:::stage
         G7{{"GATES: run_plan, failed_run, targets_missed"}}:::gate
-        O7[("runs/RUN-ID/ - run.json, summary.json, k6-output.txt, monitoring.json, dashboard.html")]:::out
+        O7[("runs/RUN-ID/ - run.json, summary.json, k6-output.txt or results.jtl, monitoring.json")]:::out
         C7 --- S7
         F7a --> S7
         F7b --> S7
@@ -210,7 +210,7 @@ flowchart TD
         direction TB
         C8["COPILOT FILES<br/>prompt: /build-report<br/>skill: report-builder"]:::cop
         F8a[("runs/RUN-ID/ - run.json, summary.json, monitoring.json")]:::file
-        F8b[("brd.yaml, k6/requirement-map.yaml, environments.yaml")]:::file
+        F8b[("brd.yaml, k6/ or jmeter/requirement-map.yaml, environments.yaml")]:::file
         S8["tool: report.py<br/>automatic after every run"]:::stage
         O8[("runs/RUN-ID/report.html")]:::out
         C8 --- S8

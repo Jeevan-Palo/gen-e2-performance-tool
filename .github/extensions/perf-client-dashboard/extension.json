@@ -1,0 +1,46 @@
+{
+	"version": 1,
+	"initialization": "module",
+	"canvases": [
+		{
+			"id": "perf-harness-client-dashboard",
+			"displayName": "Performance Client Dashboard",
+			"description": "Read-only business dashboard of a performance-testing project: verdict, requirements, load progression, risks, open items and delivery status.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"project": {
+						"type": "string",
+						"description": "Project folder relative to the repo root, for example projects/test/practicesoftwaretesting. Omit to reopen the last project shown."
+					}
+				},
+				"additionalProperties": false
+			},
+			"actions": [
+				{
+					"name": "show_project",
+					"description": "Switches the dashboard to another project and returns its headline (verdict, requirement results, next step).",
+					"inputSchema": {
+						"type": "object",
+						"properties": {
+							"project": {
+								"type": "string",
+								"description": "Project folder relative to the repo root, for example projects/test/practicesoftwaretesting."
+							}
+						},
+						"required": ["project"],
+						"additionalProperties": false
+					}
+				},
+				{
+					"name": "refresh",
+					"description": "Re-reads the project files (after a new run, report or pack) and returns the current headline."
+				},
+				{
+					"name": "list_projects",
+					"description": "Lists the projects under projects/ that have a brd.yaml."
+				}
+			]
+		}
+	]
+}
