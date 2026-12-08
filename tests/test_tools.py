@@ -368,9 +368,10 @@ class TestReportAndPack(unittest.TestCase):
         open(brd, "w", encoding="utf-8").write(text)
         rc, out = tool("status.py", d, "--json")
         j = json.loads(out)
-        self.assertTrue(j["stages"][0]["done"] or shutil.which("pandoc"))
-        if shutil.which("pandoc"):
-            tool("brdexport.py", d); tool("testplan.py", d); rc, out = tool("status.py", d, "--json"); self.assertTrue(json.loads(out)["stages"][0]["done"])
+        self.assertFalse(j["stages"][0]["done"])
+        tool("testplan.py", d)
+        if shutil.which("pandoc"): tool("brdexport.py", d)
+        rc, out = tool("status.py", d, "--json"); self.assertTrue(json.loads(out)["stages"][0]["done"], out)
 
 
 class TestOrchestration(unittest.TestCase):
