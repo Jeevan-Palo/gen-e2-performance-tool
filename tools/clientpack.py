@@ -29,7 +29,7 @@ def md_to_html(md):
             out.append("".join(t) + "</table>"); continue
         elif re.match(r"\d+\. ", l):
             if not ol: out.append("<ol>"); ol = True
-            out.append(f"<li>{esc(re.sub(r'^\\d+\\. ', '', l))}</li>")
+            out.append("<li>" + esc(re.sub(r"^\d+\. ", "", l)) + "</li>")
         elif l.strip(): out.append(f"<p>{esc(l)}</p>")
         i += 1
     if ol: out.append("</ol>")
