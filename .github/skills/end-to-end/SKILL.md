@@ -5,10 +5,12 @@ description: Run the whole performance-testing flow for a project by looping on 
 
 # End to end
 
-`python tools/status.py projects/<client>/<app>` works out from the files which stages are done and what comes next. It is the source of truth; never mark a stage done by hand, and never skip one. `STATE.md` is only a short note (8 lines).
+For `/start-project`, before any harness command, check whether `.venv` exists and whether `.venv/bin/python -c "import yaml"` succeeds (Windows: `.venv\Scripts\python.exe -c "import yaml"`). If either check fails, run `./setup.sh` on macOS/Linux or `powershell -File setup.ps1` on Windows. Stop and show the setup error if the script fails; do not retry it. Once setup succeeds, use the `.venv` interpreter for every harness command and run `tools/doctor.py`.
+
+`tools/status.py projects/<client>/<app>` works out from the files which stages are done and what comes next. It is the source of truth; never mark a stage done by hand, and never skip one. `STATE.md` is only a short note (8 lines).
 
 ## Loop
-1. Run `python tools/next.py projects/<client>/<app>`. It builds on `status.py` and prints either `PROCEED` (do the stated action), `STOP` (a human decides first; see the gate id) or `ALL STAGES DONE`. Exit code 0 = done, 1 = proceed, 2 = stop. Use `--json` for the fields `stage`, `actor` (tool, copilot or human), `skill`, `command`, `gate`, `ask`, `example`.
+1. Run `tools/next.py projects/<client>/<app>` with the `.venv` interpreter. It builds on `status.py` and prints either `PROCEED` (do the stated action), `STOP` (a human decides first; see the gate id) or `ALL STAGES DONE`. Exit code 0 = done, 1 = proceed, 2 = stop. Use `--json` for the fields `stage`, `actor` (tool, copilot or human), `skill`, `command`, `gate`, `ask`, `example`.
 2. PROCEED: do that stage as in the table below, with the skill or tool it names. Then run `next.py` again and report in one or two sentences what changed.
 3. STOP: ask the user exactly the gate's `ask`, in one message, followed by the gate's `example` (printed as `example reply`) as a ready copy-paste answer, and wait. Never act on a gate yourself; only the user's answer clears it (the answer is recorded in the project files, then `next.py` moves on).
 4. Repeat until `ALL STAGES DONE`. Resuming after a break is the same: just run `next.py`.

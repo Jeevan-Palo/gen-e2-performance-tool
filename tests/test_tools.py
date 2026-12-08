@@ -482,11 +482,14 @@ apis:
   - {id: API-004, method: GET, path: /missing, transaction: T2, auth: none, safe_to_load: "yes", response: {status: 200}}
   - {id: API-005, method: POST, path: /orders, transaction: T2, auth: none, safe_to_load: "no", response: {status: 201}}
   - {id: API-006, method: GET, path: /brands, transaction: T2, auth: none, safe_to_load: "yes", response: {status: 200, fields: [no_such_field]}}
+  - {id: API-007, method: GET, path: /missing, transaction: T2, auth: none, safe_to_load: "yes", response: {status: 404}}
+  - {id: API-008, method: GET, path: /brands, transaction: T2, auth: none, safe_to_load: "yes", response: {status: 401}}
 """)
         rc, out = tool("targetcheck.py", d); self.assertEqual(rc, 1, out)
-        self.assertEqual(out.count(" OK"), 3); self.assertIn("status 404", out); self.assertIn("no_such_field", out); self.assertIn("write call, not sent", out)
+        self.assertEqual(out.count(" OK"), 4); self.assertIn("status 404, catalogue says 200", out); self.assertIn("status 200, catalogue says 401", out)
+        self.assertIn("no_such_field", out); self.assertIn("write call, not sent", out)
         self.assertIn("tools/targetcheck.py", open(os.path.join(d, "environments.yaml")).read())
-        self.assertEqual(json.load(open(os.path.join(d, "target-check.json")))["calls_ok"], 3)
+        self.assertEqual(json.load(open(os.path.join(d, "target-check.json")))["calls_ok"], 4)
     def test_login_with_credentials_from_env_vars(self):
         srv = ThreadingHTTPServer(("127.0.0.1", 0), _H); threading.Thread(target=srv.serve_forever, daemon=True).start(); self.addCleanup(srv.shutdown)
         tmp = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, tmp); d = os.path.join(tmp, "p"); os.makedirs(d)

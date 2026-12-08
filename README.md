@@ -22,7 +22,7 @@ Client documents in, a tested k6 load run and a client pack out. Copilot (VS Cod
 ## Use it
 Open Copilot Chat, switch to **Agent** mode, and type:
 - `/run-end-to-end` for a new or existing project. It runs `python tools/next.py <project>`, does the next action and stops only at human gates (missing business facts, environment and authorisation, write actions, a failed or aborted run, sharing the pack).
-- `/start-project` to create a new project and go straight through to the client pack.
+- `/start-project` to create a new project and go straight through to the client pack. If `.venv` is missing or PyYAML is unavailable in it, the command runs the platform setup script (`./setup.sh` on macOS/Linux, `powershell -File setup.ps1` on Windows) before starting; setup errors stop the workflow.
 - Or one stage at a time: `/build-brd` (stage 1, ends at the client Word file), `/set-environment` (2), `/build-catalogue` (3), `/check-target` (4), `/build-script` (5), `/run-test` (6-7), `/build-report` (8), `/build-pack` (9).
 - To see where a project stands, or resume after a break: `python tools/status.py projects/<client>/<app>` (all stages) or `python tools/next.py projects/<client>/<app>` (next action; exit code 2 means a human decides first).
 - Business (client) dashboard at any stage: ask Copilot to "show the client dashboard for projects/<client>/<app>" (skill `.github/skills/client-dashboard/SKILL.md`, canvas extension in `.github/extensions/perf-client-dashboard/`), or `python tools/dashboard.py projects/<client>/<app>` for JSON. Read-only; it shows the same verdict as the report and the pack.
