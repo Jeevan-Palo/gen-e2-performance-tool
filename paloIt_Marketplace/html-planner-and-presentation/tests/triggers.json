@@ -1,0 +1,41 @@
+{
+  "$schema": "../../../schemas/triggers.schema.json",
+  "tier": 1,
+  "tests": [
+    {
+      "prompt": "what are the Gen-e2 brand colors and fonts",
+      "expected": "gen-e2-brand",
+      "rationale": "Direct trigger for brand token and brand guideline requests."
+    },
+    {
+      "prompt": "what color palette should I use for my cafe brand",
+      "expected": null,
+      "rationale": "Generic brand/colour palette query unrelated to Gen-e2 should not route to gen-e2-brand."
+    },
+    {
+      "prompt": "create a Gen-e2 delivery plan HTML for a 10 week pilot",
+      "expected": "gen-e2-delivery-plan",
+      "rationale": "Direct trigger for delivery plan and timeline generation in HTML format."
+    },
+    {
+      "prompt": "create a Gen-e2 branded HTML document for an executive presentation",
+      "expected": "gen-e2-html-deck",
+      "rationale": "Generic Gen-e2 branded HTML presentation request should route to deck generation, not delivery-plan."
+    },
+    {
+      "prompt": "build a Gen-e2 branded HTML deck for a 30 minute executive presentation",
+      "expected": "gen-e2-html-deck",
+      "rationale": "Direct trigger for Gen-e2 HTML presentation and deck creation."
+    },
+    {
+      "prompt": "create a Gen-e2 delivery plan for the project",
+      "expected": "gen-e2-delivery-plan",
+      "rationale": "Boundary test: delivery plan phrasing must route to gen-e2-delivery-plan, not gen-e2-html-deck."
+    },
+    {
+      "prompt": "what is the capital of France",
+      "expected": null,
+      "rationale": "Off-topic anti-trigger that should not route to plugin skills."
+    }
+  ]
+}

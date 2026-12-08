@@ -154,7 +154,9 @@ def check_one(x, base, store, ctx):
     store[x["id"]] = parsed
     exp = (x.get("response") or {}).get("status")
     r.update(status=status, ms=ms)
-    if not (200 <= status < 300) or (isinstance(exp, int) and 200 <= exp < 300 and not 200 <= status < 300): return {**r, "result": "differs", "detail": f"status {status}, catalogue says {exp}"}
+    # A non-2xx status matches only when the catalogue records exactly that status (e.g. 401 for a guest /users/me).
+    status_ok = status == exp if isinstance(exp, int) and not 200 <= exp < 300 else 200 <= status < 300
+    if not status_ok: return {**r, "result": "differs", "detail": f"status {status}, catalogue says {exp}"}
     want = set((x.get("response") or {}).get("fields") or []); have = keys_of(parsed)
     miss = sorted(want - have) if want else []
     return {**r, "result": "differs", "detail": "missing fields: " + ", ".join(miss)} if miss else {**r, "result": "ok"}

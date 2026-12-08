@@ -3,7 +3,7 @@
 FAIL = nothing will work until fixed (Python version, PyYAML, repo files). WARN = one stage will not work (k6, pandoc, docker).
 Uses only the standard library so it still runs when PyYAML is missing.
 """
-import sys, os, shutil, subprocess, glob
+import sys, os, re, shutil, subprocess, glob
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VENV_PY = os.path.join(".venv", "Scripts" if os.name == "nt" else "bin", "python")
@@ -15,6 +15,13 @@ def version_of(cmd):
         return ((r.stdout or r.stderr).strip().splitlines() or [""])[0]
     except Exception:
         return ""
+
+def jmeter_version(jm):
+    """JMeter prints log noise and ASCII art; the version is the number at the end of a banner line."""
+    try: out = subprocess.run([jm, "--version", "-j", os.devnull], capture_output=True, text=True, timeout=60).stdout
+    except Exception: return "installed (version not read)"
+    m = re.search(r"(\d+\.\d+(?:\.\d+)?)\s*$", out, re.M)
+    return f"Apache JMeter {m.group(1)}" if m else "installed (version not read)"
 
 def checks():
     out = []
@@ -34,8 +41,8 @@ def checks():
     n = len(glob.glob(os.path.join(ROOT, ".github", "skills", "*", "SKILL.md")))
     add("OK" if n else "FAIL", "skills", f"{n} found in .github/skills", "" if n else "The .github folder is incomplete; clone the whole repository")
     k6 = shutil.which("k6") or os.environ.get("K6_BIN")
-    jm = shutil.which("jmeter")
-    add("OK" if jm else "WARN", "jmeter (optional)", version_of([jm, "--version"]) if jm else "not found", "" if jm else "Optional: needed only if engine is set to jmeter")
+    jm = os.environ.get("JMETER_BIN") or shutil.which("jmeter")
+    add("OK" if jm else "WARN", "jmeter (optional)", jmeter_version(jm) if jm else "not found", "" if jm else "Optional: needed for stages 5-7 only if engine is set to jmeter. Install: https://jmeter.apache.org/download_jmeter.cgi (macOS: brew install jmeter)")
     gt = shutil.which("gatling.sh") or shutil.which("gatling")
     add("OK" if gt else "WARN", "gatling (optional)", "installed" if gt else "not found", "" if gt else "Optional: needed only if engine is set to gatling")
     kc = shutil.which("kubectl")

@@ -1,6 +1,7 @@
 {
   "chat.promptFiles": true,
   "chat.useAgentSkills": true,
+  "python.defaultInterpreterPath": "${workspaceFolder}/.venv",
   "python.terminal.activateEnvironment": true,
   "files.exclude": { "**/.DS_Store": true, "**/__pycache__": true }
 }

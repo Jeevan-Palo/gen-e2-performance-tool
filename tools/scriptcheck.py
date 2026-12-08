@@ -22,8 +22,8 @@ def main():
     _, env = envconf.get_env(d) if os.path.exists(envconf.path(d)) else (None, {})
     engine = str(a.engine or (env or {}).get("engine") or "k6").strip().lower()
 
-    if engine == "k6":
-        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "k6check.py"), d])
+    if engine in ("k6", "jmeter"):
+        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "k6check.py" if engine == "k6" else "jmetercheck.py"), d])
         sys.exit(r.returncode)
 
     P = []
@@ -32,7 +32,6 @@ def main():
         if not os.path.exists(p):
             P.append(f"Missing file: {p}")
     script_map = {
-        "jmeter": os.path.join(d, "jmeter", "test-plan.jmx"),
         "gatling": os.path.join(d, "gatling", "LoadSimulation.scala"),
     }
     sp = script_map[engine]

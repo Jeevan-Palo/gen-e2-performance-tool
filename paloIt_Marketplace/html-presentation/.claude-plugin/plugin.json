@@ -1,0 +1,18 @@
+{
+  "name": "html-presentation",
+  "description": "Generic HTML presentation skill for browser-ready decks with built-in PALO IT, Gen-e2 Dark, and Gen-e2 Light themes; user provides key messages and meeting length to size slide count.",
+  "version": "0.1.0",
+  "author": {
+    "name": "gen-e2-marketplace maintainers"
+  },
+  "license": "MIT",
+  "keywords": [
+    "html",
+    "presentation",
+    "slides",
+    "gen-e2",
+    "palo-it",
+    "theme",
+    "meeting"
+  ]
+}

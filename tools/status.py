@@ -3,6 +3,7 @@
 Usage: python tools/status.py <project_dir> [--json]
 Exit code 0 only when every stage is done. Requires PyYAML.
 """
+from pathlib import Path
 import sys, os, re, json, shutil, subprocess, yaml
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import envconf, brdexport
@@ -26,9 +27,14 @@ def main():
     docx = brdexport.docx_path(d, brd); envp = envconf.path(d)
     doc_ok = os.path.exists(docx) and mtime(docx) >= max(mtime(brdp), mtime(envp))
     need_doc = brd_done and not doc_ok and shutil.which("pandoc") is not None
+    tpm, tph = os.path.join(d, "test-plan.md"), os.path.join(d, "test-plan.html")
+    plan_ok = min(mtime(tpm), mtime(tph)) >= max(mtime(brdp), mtime(envp)) and os.path.exists(tpm) and os.path.exists(tph)
+    need_plan = brd_done and not plan_ok
     detail = "all must-have parameters present" if ok else ("must-have gaps recorded and user approved proceeding" if open_items_proceed else out.splitlines()[0] + (f" (first: {out.splitlines()[1].strip()})" if len(out.splitlines()) > 1 else ""))
     if brd_done: detail += f"; client Word file {'is current: ' + os.path.relpath(docx, d) if doc_ok else ('missing or older than the BRD' if need_doc else 'not built (pandoc is not installed)')}"
-    add(1, "BRD complete", brd_done and not need_doc, detail,
+    if brd_done: detail += f"; test plan {'is current: test-plan.md and test-plan.html' if plan_ok else 'missing or older than the BRD or environment'}"
+    add(1, "BRD complete", brd_done and not need_doc and not need_plan, detail,
+        f"Terminal: python tools/testplan.py {P}   (builds test-plan.md and test-plan.html; mandatory once the BRD is done, rebuild after any BRD or environment change)" if need_plan else
         f"Terminal: python tools/brdexport.py {P}   (builds the Word file for the client; show its path and counts, then continue)" if need_doc else
         f"Copilot: /start-project (new project), then \"Sources are ready. Run requirements-intake, then brd-builder.\"" if not os.path.exists(brdp) else "Copilot: continue requirements-intake and answer its questions, then run brd-builder")
     name, env = envconf.get_env(d) if os.path.exists(envconf.path(d)) else (None, None)
@@ -46,7 +52,7 @@ def main():
     eng = str((env or {}).get("engine") or "k6").strip().lower()
     scr_rel = {"k6": "k6/script.js", "jmeter": "jmeter/test-plan.jmx", "gatling": "gatling/LoadSimulation.scala"}.get(eng, "k6/script.js")
     scr = os.path.join(d, scr_rel)
-    chk_tool = "k6check.py" if eng == "k6" else "scriptcheck.py"
+    chk_tool = {"k6": "k6check.py", "jmeter": "jmetercheck.py"}.get(eng, "scriptcheck.py")
     ok, out = run(chk_tool, d) if os.path.exists(scr) else (False, f"{scr_rel} does not exist")
     add(5, f"{eng} script matches BRD and catalogue", ok, f"script passes {chk_tool[:-3]}" if ok else out.splitlines()[0], f"Copilot: /build-script Project: {P.split('projects/')[-1]}")
     runs = []
@@ -57,7 +63,7 @@ def main():
             j = json.load(open(f))
             if j.get("env") == name: runs.append((r, j, mtime(f)))
     sm = [x for x in runs if x[1]["profile"] == "smoke" and x[1]["outcome"] == "passed" and x[2] >= mtime(scr)]
-    run_tool = "runk6.py" if eng == "k6" else "runload.py"
+    run_tool = {"k6": "runk6.py", "jmeter": "runjmeter.py"}.get(eng, "runload.py")
     add(6, "Smoke run passed (current script)", bool(sm), f"{len(sm)} passed smoke run(s) after the latest script" if sm else "none yet", f"Terminal: python tools/{run_tool} {P} --profile smoke")
     pm = re.search(r"\d[\d,]*", str((brd.get("workload") or {}).get("peak_concurrent_users", ""))); peak = int(pm.group(0).replace(",", "")) if pm else 0
     cap = int((env or {}).get("max_vus", 0) or 0)
@@ -88,3 +94,31 @@ def main():
     sys.exit(0 if not first else 1)
 
 if __name__ == "__main__": main()
+
+
+# --- intake-and-test-plan status hook ---
+def check_discovery_and_plan_artifacts(project_dir: Path) -> dict:
+    """Report optional/recommended discovery merge and test-plan.md status without breaking legacy projects."""
+    p = Path(project_dir)
+    har_files = sorted(p.glob("sources/*.har")) + sorted(p.glob("*.har"))
+    discovered = p / "discovered-api-catalogue.yaml"
+    catalogue = p / "api-catalogue.yaml"
+    test_plan = p / "test-plan.md"
+
+    return {
+        "har_capture_count": len(har_files),
+        "discovered_catalogue_exists": discovered.exists(),
+        "api_catalogue_exists": catalogue.exists(),
+        "test_plan_exists": test_plan.exists(),
+        "recommended_discovery_cmd": (
+            f"python tools/discover_merge.py {' '.join(str(h) for h in har_files)} "
+            f"--out {discovered}"
+            if len(har_files) > 1 and not discovered.exists()
+            else None
+        ),
+        "recommended_test_plan_cmd": (
+            f"python tools/testplan.py {p}"
+            if catalogue.exists() and not test_plan.exists()
+            else None
+        ),
+    }

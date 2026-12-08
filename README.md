@@ -22,9 +22,10 @@ Client documents in, a tested k6 load run and a client pack out. Copilot (VS Cod
 ## Use it
 Open Copilot Chat, switch to **Agent** mode, and type:
 - `/run-end-to-end` for a new or existing project. It runs `python tools/next.py <project>`, does the next action and stops only at human gates (missing business facts, environment and authorisation, write actions, a failed or aborted run, sharing the pack).
-- `/start-project` to create a new project and go straight through to the client pack.
+- `/start-project` to create a new project and go straight through to the client pack. If `.venv` is missing or PyYAML is unavailable in it, the command runs the platform setup script (`./setup.sh` on macOS/Linux, `powershell -File setup.ps1` on Windows) before starting; setup errors stop the workflow.
 - Or one stage at a time: `/build-brd` (stage 1, ends at the client Word file), `/set-environment` (2), `/build-catalogue` (3), `/check-target` (4), `/build-script` (5), `/run-test` (6-7), `/build-report` (8), `/build-pack` (9).
 - To see where a project stands, or resume after a break: `python tools/status.py projects/<client>/<app>` (all stages) or `python tools/next.py projects/<client>/<app>` (next action; exit code 2 means a human decides first).
+- Business (client) dashboard at any stage: ask Copilot to "show the client dashboard for projects/<client>/<app>" (skill `.github/skills/client-dashboard/SKILL.md`, canvas extension in `.github/extensions/perf-client-dashboard/`), or `python tools/dashboard.py projects/<client>/<app>` for JSON. Read-only; it shows the same verdict as the report and the pack.
 - Optional: in the Copilot Chat agent picker choose **perf-orchestrator**; it hands each stage to a specialist agent from `.github/agents/`. Needs a VS Code version with custom agents; the prompts above work without it.
 
 Put the client's files in `projects/<client>/<app>/sources/` before intake.
@@ -45,13 +46,13 @@ Put the client's files in `projects/<client>/<app>/sources/` before intake.
 ## The nine stages (as printed by `tools/status.py`)
 | # | Stage | Tool that does the work | Output |
 |---|---|---|---|
-| 1 | BRD | `brd.py` (`check`, `questions`, `advise`, `render`), `brdexport.py` | `brd.yaml`, `brd.md`, Word file for client sign-off |
+| 1 | BRD | `brd.py` (`check`, `questions`, `advise`, `render`), `brdexport.py`, `testplan.py` | `brd.yaml`, `brd.md`, Word file for client sign-off, `test-plan.md` + `test-plan.html` |
 | 2 | Environment | `envconf.py` (`check`, `show`, `use`) | `environments.yaml` (you set `authorisation`) |
 | 3 | API catalogue | `catalogue.py` (`import-postman`, `import-openapi`, `import-har`, `check`) | `api-catalogue.yaml` |
 | 4 | Target check | `targetcheck.py` (read calls only) | `target-check.json` |
-| 5 | k6 script | `k6check.py` | `k6/script.js`, `k6/requirement-map.yaml` |
-| 6 | Smoke run | `runk6.py --profile smoke` | `runs/<run-id>/` |
-| 7 | Load runs + monitoring | `runk6.py`, `monitor.py` | `runs/<run-id>/` incl. `monitoring.json` |
+| 5 | Load script (k6 or JMeter) | `k6check.py` / `jmetercheck.py` | `k6/script.js`, `k6/requirement-map.yaml` / `jmeter/test-plan.jmx`, `jmeter/requirement-map.yaml` |
+| 6 | Smoke run | `runk6.py` / `runjmeter.py --profile smoke` | `runs/<run-id>/` |
+| 7 | Load runs + monitoring | `runk6.py` / `runjmeter.py`, `monitor.py` | `runs/<run-id>/` incl. `monitoring.json` |
 | 8 | Report | `report.py` (automatic after each run) | `runs/<run-id>/report.html` |
 | 9 | Client pack | `clientpack.py` | `client-pack/` and a `.zip` |
 
@@ -65,7 +66,7 @@ Optional MCP: `.vscode/mcp.json` defines a Playwright MCP server for browser dis
 1. **Only test systems you are authorised to test.** Record the owner's authorisation in `environments.yaml`. Never set `authorisation` just to get a run through, and never use `--force-step`.
 2. **No secrets in any file.** Credentials are environment variables; files hold only their names. Redact tokens, cookies and personal data from sources.
 3. **Never invent a value.** Unknown means empty plus an open item; the tools and Copilot must ask.
-4. **Runs only through `tools/runk6.py`**, reports only through `tools/report.py`, the pack only through `tools/clientpack.py`. Never edit files under `runs/` or `client-pack/` by hand.
+4. **Runs only through `tools/runk6.py` or `tools/runjmeter.py`** (per the environment's `engine`), reports only through `tools/report.py`, the pack only through `tools/clientpack.py`. Never edit files under `runs/` or `client-pack/` by hand.
 5. **Keep real client data out of this repo.** `projects/*` is git-ignored except `projects/_example/`, so `git add` never picks up client documents or results. Keep real projects locally, or put them in their own private repo (`cd projects && git init`) and back them up there. Share only where the client allows.
 6. **Start small.** Smoke first, first load step at most 5 users, then at most double the last passed step.
 7. **After changing `tools/`, `.github/` or `templates/`** run `python tools/lint.py` and `python -m unittest discover -s tests`. Never weaken a check or a test to make it pass.

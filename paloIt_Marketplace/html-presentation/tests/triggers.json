@@ -1,0 +1,36 @@
+{
+  "$schema": "../../../schemas/triggers.schema.json",
+  "tier": 1,
+  "tests": [
+    {
+      "prompt": "create an HTML presentation for a 30-minute leadership meeting",
+      "expected": "html-presentation",
+      "rationale": "Direct request for an HTML presentation with meeting length should route to the html-presentation skill."
+    },
+    {
+      "prompt": "build a browser slide deck from these key messages using Gen-e2 Light theme",
+      "expected": "html-presentation",
+      "rationale": "Deck generation plus explicit Gen-e2 theme is core html-presentation capability."
+    },
+    {
+      "prompt": "make a self-contained presentation with PALO IT styling",
+      "expected": "html-presentation",
+      "rationale": "Self-contained HTML presentation and PALO IT theme are explicit trigger phrases in the skill description."
+    },
+    {
+      "prompt": "convert this PowerPoint outline into web slides",
+      "expected": "html-presentation",
+      "rationale": "PowerPoint-to-HTML conversion and web slides are supported trigger intents."
+    },
+    {
+      "prompt": "draft a product roadmap in markdown",
+      "expected": null,
+      "rationale": "Markdown roadmap generation is outside this plugin's HTML presentation scope."
+    },
+    {
+      "prompt": "what is the weather in Singapore tomorrow",
+      "expected": null,
+      "rationale": "General query should not trigger presentation generation skills."
+    }
+  ]
+}

@@ -5,10 +5,12 @@ description: Run the whole performance-testing flow for a project by looping on 
 
 # End to end
 
-`python tools/status.py projects/<client>/<app>` works out from the files which stages are done and what comes next. It is the source of truth; never mark a stage done by hand, and never skip one. `STATE.md` is only a short note (8 lines).
+For `/start-project`, before any harness command, check whether `.venv` exists and whether `.venv/bin/python -c "import yaml"` succeeds (Windows: `.venv\Scripts\python.exe -c "import yaml"`). If either check fails, run `./setup.sh` on macOS/Linux or `powershell -File setup.ps1` on Windows. Stop and show the setup error if the script fails; do not retry it. Once setup succeeds, use the `.venv` interpreter for every harness command and run `tools/doctor.py`.
+
+`tools/status.py projects/<client>/<app>` works out from the files which stages are done and what comes next. It is the source of truth; never mark a stage done by hand, and never skip one. `STATE.md` is only a short note (8 lines).
 
 ## Loop
-1. Run `python tools/next.py projects/<client>/<app>`. It builds on `status.py` and prints either `PROCEED` (do the stated action), `STOP` (a human decides first; see the gate id) or `ALL STAGES DONE`. Exit code 0 = done, 1 = proceed, 2 = stop. Use `--json` for the fields `stage`, `actor` (tool, copilot or human), `skill`, `command`, `gate`, `ask`, `example`.
+1. Run `tools/next.py projects/<client>/<app>` with the `.venv` interpreter. It builds on `status.py` and prints either `PROCEED` (do the stated action), `STOP` (a human decides first; see the gate id) or `ALL STAGES DONE`. Exit code 0 = done, 1 = proceed, 2 = stop. Use `--json` for the fields `stage`, `actor` (tool, copilot or human), `skill`, `command`, `gate`, `ask`, `example`.
 2. PROCEED: do that stage as in the table below, with the skill or tool it names. Then run `next.py` again and report in one or two sentences what changed.
 3. STOP: ask the user exactly the gate's `ask`, in one message, followed by the gate's `example` (printed as `example reply`) as a ready copy-paste answer, and wait. Never act on a gate yourself; only the user's answer clears it (the answer is recorded in the project files, then `next.py` moves on).
 4. Repeat until `ALL STAGES DONE`. Resuming after a break is the same: just run `next.py`.
@@ -16,13 +18,13 @@ description: Run the whole performance-testing flow for a project by looping on 
 ## Stages
 | Stage | What to do | Skill or tool |
 |---|---|---|
-| 1 BRD | Read the sources, fill `brd.yaml`, ask for missing parameters, render the BRD, then build the client Word file with `python tools/brdexport.py <project>` (status shows it missing or stale; rebuild after any BRD or environment change) | `requirements-intake`, `brd-builder` |
+| 1 BRD | Read the sources, fill `brd.yaml`, ask for missing parameters, render the BRD, then build the client Word file with `python tools/brdexport.py <project>` and the mandatory Performance Test Plan (`test-plan.md` and `test-plan.html`) with `python tools/testplan.py <project>` (status shows either missing or stale; rebuild after any BRD or environment change) | `requirements-intake`, `brd-builder` |
 | 2 Environment | Help the user fill `environments.yaml` (URL, owner, limits, monitoring); run `envconf.py check` | the user decides the values |
 | 3 Catalogue | Build `api-catalogue.yaml` from supplied files, else discover in the browser or from a HAR file | `api-source-selector`, then `api-catalogue-from-postman`, `api-catalogue-from-sources` or `api-discovery-browser` |
 | 4 Target check | `python tools/targetcheck.py <project>` (read calls only; if the catalogue needs a login, the user runs it in their own terminal with the `credentials_env_vars` exported, and it sends one login POST) | tool |
-| 5 Script | Generate the k6 script and pass `k6check.py` | `k6-script-builder` |
-| 6 Smoke | `tools/runk6.py <project> --profile smoke` | `k6-run` |
-| 7 Load | Step up through `tools/runk6.py`, one run at a time | `k6-run`, `monitoring-evidence` |
+| 5 Script | Generate the k6 script and pass `k6check.py`; with `engine: jmeter`, the JMeter test plan and `jmetercheck.py` | `k6-script-builder` or `jmeter-script-builder` |
+| 6 Smoke | `tools/runk6.py <project> --profile smoke` (`tools/runjmeter.py` with `engine: jmeter`) | `k6-run` or `jmeter-run` |
+| 7 Load | Step up through `tools/runk6.py` (or `tools/runjmeter.py`), one run at a time | `k6-run` or `jmeter-run`, `monitoring-evidence` |
 | 8 Report | Built automatically after each run; if missing, `tools/report.py` | `report-builder` |
 | 9 Client pack | `tools/clientpack.py <project>` | `client-pack` |
 
@@ -37,7 +39,7 @@ Steps must respect `max_vus` (first step at most 5, then at most 2x); `envconf.p
 - `environment`: `environments.yaml` missing or failing `envconf.py check`.
 - `authorisation`: the environment is `not_confirmed`. Only the user decides; record their statement and date in `authorisation_note`.
 - `credentials`: the catalogue needs a login and the `credentials_env_vars` are not exported. The user runs the target check in their own terminal.
-- `tool_selection`: API catalogue is ready; ask the user which tool to use (`k6`, `jmeter`, or `gatling`) and record their choice in `environments.yaml` (`engine:`).
+- `tool_selection`: API catalogue is ready; ask the user which tool to use (`k6`, `jmeter`, or `gatling`) and record their choice in `environments.yaml` (`engine:`). k6 and JMeter are built end to end (script, check, runs, report, pack); Gatling runs (`tools/runload.py`) use the same safety guards but have no thresholds, abort rules, monitoring or report yet, so say so before the user picks it. `tools/next.py` names the right skill and tool for the chosen engine.
 - `run_plan`: no approved run plan at the load stage.
 - `failed_run`: the latest run was aborted, errored, or the smoke run did not pass. Never retry on your own.
 - `targets_missed`: a load run missed targets and the plan does not allow packing missed targets.

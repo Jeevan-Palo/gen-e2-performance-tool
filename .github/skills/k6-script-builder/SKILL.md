@@ -9,11 +9,10 @@ Inputs: `projects/<client>/<app>/brd.yaml` and `api-catalogue.yaml`. Both checks
 `python tools/brd.py check <brd.yaml>` and `python tools/catalogue.py check <catalogue>`. If not, stop and tell the user.
 Outputs (based on `engine` selected in `environments.yaml` after the API catalogue gate):
 - `k6` (default): `projects/<client>/<app>/k6/script.js` and `k6/requirement-map.yaml`
-- `jmeter`: `projects/<client>/<app>/jmeter/test-plan.jmx`
+- `jmeter`: use `.github/skills/jmeter-script-builder/SKILL.md` instead (`jmeter/test-plan.jmx`, `jmeter/requirement-map.yaml`, checked by `tools/jmetercheck.py`)
 - `gatling`: `projects/<client>/<app>/gatling/LoadSimulation.scala`
 
 If `datasets:` are defined in `api-catalogue.yaml`, run `python tools/testdata.py projects/<client>/<app>` first to generate synthetic CSV pools in `data/`.
-When `engine` is `jmeter`, parameterize host via `${__P(BASE_URL)}` and VUs via `${__P(VUS,1)}`, bind `CSV Data Set Config` to `data/*.csv`, add `JSON Extractor` post-processors for `dynamic_values`, and validate via `python tools/scriptcheck.py <project>`.
 When `engine` is `gatling`, read `sys.env("BASE_URL")` and `sys.env("VUS")`, use `csv("data/...").circular` feeders, chain `.check(jsonPath(...).saveAs(...))` for `dynamic_values`, and validate via `python tools/scriptcheck.py <project>`.
 
 Start from `.github/skills/k6-script-builder/reference-skeleton.js` (tested). Keep its structure and guards; adapt CONFIG, MIX and the transaction functions.

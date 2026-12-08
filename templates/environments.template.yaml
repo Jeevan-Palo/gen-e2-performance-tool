@@ -7,7 +7,7 @@ environments:
     description: ""                  # e.g. Local Docker copy run by the test lead
     type: local                      # local | test | staging | production | public
     engine: ""                       # k6 | jmeter | gatling (chosen at tool_selection gate after API catalogue)
-    execution_mode: local            # local | kubernetes
+    execution_mode: local            # local (kubernetes is not built; runload.py refuses it)
     base_url: "http://localhost:8080"  # scheme://host[:port] of the API the script calls
     owner: ""                        # who owns the system
     authorisation: not_required      # not_required | confirmed_by_owner | accepted_by_test_lead | not_confirmed
