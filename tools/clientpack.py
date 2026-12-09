@@ -66,7 +66,10 @@ def verdict_card(F, peak):
     """Large PASS / FAIL / INCONCLUSIVE label with a one-line answer on readiness. Wording follows the report's verdict; nothing is added by hand."""
     run, res, v = F["run"], F["res"], F["vcls"]; vus = run.get("vus"); nm = sum(1 for x in res if x["status"] == "Not met")
     below = f", below the agreed peak of {peak} users" if peak and (vus or 0) < peak else ""
-    if v == "ok": q = f"Yes. The application met every active requirement at {vus} concurrent users."
+    qualifiers = rep.readiness_qualifiers(F)
+    if v == "ok" and qualifiers:
+        q = f"The test met every active requirement at {vus} concurrent users under these test conditions; this is not production-readiness confirmation ({'; '.join(qualifiers)})."
+    elif v == "ok": q = f"Yes. The application met every active requirement at {vus} concurrent users."
     elif v == "warn": q = f"Not yet proven. Every measured value was within its target at {vus} user(s), but no requirement can be judged until a run reaches the agreed peak of {peak} users."
     elif nm: q = f"No. {nm} requirement(s) were not met at {vus} user(s){below}. See 'What failed and why' below."
     else: q = f"No. The run did not complete normally ({rep.outcome_label(run.get('outcome'))[0].lower()}), so the requirements could not be confirmed."
@@ -75,7 +78,7 @@ def verdict_card(F, peak):
             f"<p class='muted'>{esc(sub)}</p></div></section>")
 
 def breaking_points(hist):
-    """Where targets were first missed and errors first appeared, across all runs ordered by load."""
+    """Where targets were first missed and errors first appeared in the selected run series."""
     if not hist: return []
     runs = sorted(hist, key=lambda x: (x[1].get("vus", 0), x[1].get("start_utc", "")))
     out = []
@@ -84,9 +87,25 @@ def breaking_points(hist):
     if first_bad: out.append(f"Targets were first missed at {first_bad[1].get('vus')} user(s) (run started {first_bad[1].get('start_utc')}).")
     out.append(f"Highest load with no target missed: {max(clean)} user(s)." if clean else "No run met every target, including the lowest load tested.")
     err = next((x for x in runs if (rep.req_stats(x[2])[2] or 0) > 0), None)
-    if err: out.append(f"Failed requests first appeared at {err[1].get('vus')} user(s) ({(rep.req_stats(err[2])[2] or 0)*100:.2f}% of requests).")
-    else: out.append("No request failed in any run.")
+    if err: out.append(f"Failed requests first appeared in the selected series at {err[1].get('vus')} user(s) ({(rep.req_stats(err[2])[2] or 0)*100:.2f}% of requests).")
+    else: out.append("No request failed in the selected series.")
     return out
+
+def selected_series(hist, selected_id):
+    """Start the selected series at the latest smoke run before the selected result."""
+    ordered = sorted(hist, key=lambda x: (x[1].get("start_utc", ""), x[0]))
+    selected_index = next((i for i, x in enumerate(ordered) if x[0] == selected_id), len(ordered) - 1)
+    prior = ordered[:selected_index + 1]
+    smoke_indexes = [i for i, x in enumerate(prior) if x[1].get("profile") == "smoke"]
+    start = smoke_indexes[-1] if smoke_indexes else 0
+    current_ids = {x[0] for x in prior[start:]}
+    statuses = {
+        x[0]: "Selected series" if x[0] in current_ids else ("Superseded" if i < start else "After selected run")
+        for i, x in enumerate(ordered)
+    }
+    note = ("The selected series starts at the latest smoke run before the selected run; older runs are retained as Superseded and excluded from its trend."
+            if smoke_indexes else "No smoke run precedes the selected run, so earlier runs are included because a series boundary cannot be identified.")
+    return [x for x in prior if x[0] in current_ids], statuses, note
 
 def trend_chart(hist, rows, tx_ids):
     """SVG of p95 per transaction against the number of users, with each p95 target as a dashed line."""
@@ -113,47 +132,8 @@ def trend_chart(hist, rows, tx_ids):
     s.append("<p class='muted legend'>" + "".join(f'<span class="sw" style="background:{rep.PAL[k % len(rep.PAL)]}"></span>{esc(t)} p95 ' for k, t in enumerate(tx_ids)) + "&nbsp; Dashed line in the same colour: that transaction's p95 target.</p>")
     return "".join(s)
 
-def recommendations(d, F, hist, peak):
-    """Fixed rules applied to the measured results. Each line quotes the figure that triggered it and names no cause."""
-    M, run, res, brd, mon = F["M"], F["run"], F["res"], F["brd"], F["mon"]; vus = run.get("vus"); out = []
-    for row in F["rows"]:
-        for k in ("95", "99"):
-            t, v = row.get("t" + k), row.get("p" + k)
-            if t and v > t:
-                sa = rep.slowest_api(d, M, row["id"])
-                out.append(f"Speed up {row['id']} {F['tx_names'].get(row['id']) or ''}: its p{k} is {rep.ms(v)} against a target of {rep.ms(t)} at {vus} user(s) ({(v / t - 1) * 100:.0f}% over). "
-                           + (f"Start with {sa[0]} {sa[1]}, its slowest call (p95 {rep.ms(sa[2])}), then profile the other calls in this transaction. " if sa else "")
-                           + "Re-run the same load step afterwards to confirm the gain.")
-                break
-    fail = rep.req_stats(M)[2] or 0
-    if fail > 0:
-        cf = rep.check_fails(json.load(open(os.path.join(F["rdir"], "summary.json"))))
-        out.append(f"Find out why {fail*100:.2f}% of requests failed at {vus} user(s)" + (f" (check '{cf[0][0]}' failed {cf[0][1]:,} times)" if cf else "")
-                   + f": review the application and server logs for {run.get('start_utc')} to {run.get('end_utc')} UTC.")
-    if int((M.get("blocked_responses") or {}).get("count") or 0):
-        out.append("Requests were blocked or throttled (429/503): agree a rate-limit exemption or a dedicated test environment with the environment owner before the next run.")
-    if run.get("outcome") == "aborted_by_threshold":
-        out.append(f"The run at {vus} user(s) was stopped by a safety rule; fix the points above before stepping the load up again.")
-    top = max([j.get("vus", 0) for _, j, _, _ in hist if j.get("profile") == "load"] or [0])
-    if peak and top < peak:
-        out.append(f"Re-test at the agreed peak of {peak} users once the points above are addressed; the highest load tested so far is {top} user(s).")
-    if not (mon and mon.get("samples")):
-        out.append("Collect server CPU and memory during the next run (monitoring in environments.yaml), so slow responses can be linked to server load.")
-    else:
-        k6s = rep.generator_stats(mon)
-        if (k6s.get("cpu_max_run") or 0) >= 100: out.append(f"The load generator peaked at {k6s['cpu_max_run']:.0f}% CPU; run {rep.tool_name(run)} on a machine with spare cores so it does not distort the timings.")
-    if re.search(r"localhost|127\.0\.0\.1", str(run.get("target", ""))):
-        out.append("Run the load tool on a separate machine from the application, so they do not compete for CPU.")
-    if str((brd.get("workload") or {}).get("basis", "")).lower() == "assumed":
-        out.append("Confirm the load model and targets with the business owner; they are currently assumptions of the test lead.")
-    nop = [x["r"]["id"] for x in res if not str(x["r"].get("priority") or "").strip()]
-    if nop: out.append(f"Set a priority (Must, Should or Could) for {', '.join(nop)} in the BRD, so the importance of each result is clear.")
-    dfr = [x["r"]["id"] for x in res if x["status"] == "Deferred"]
-    if dfr: out.append(f"Plan a later test phase for the deferred requirement(s) {', '.join(dfr)}.")
-    oi = [o for o in (brd.get("open_items") or []) if str(o.get("status", "")).lower() == "open" and o.get("question")]
-    if oi: out.append(f"Close the {len(oi)} open item(s) listed below before the results are signed off.")
-    if F["vcls"] == "ok": out.insert(0, f"No performance action is needed at {vus} users; keep this run as the baseline to compare future releases against.")
-    return out
+def recommendations(d, F, hist, peak, superseded=()):
+    return rep.recommendations(d, F, hist, peak, superseded)
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("project"); ap.add_argument("--run"); ap.add_argument("--allow-incomplete", action="store_true"); ap.add_argument("--open", action="store_true")
@@ -214,7 +194,9 @@ def main():
         f"<b>Runs in this pack:</b> {len(hist)} (smoke check and load steps); every figure is read directly from the load tool's output files."]) + "</ul>")
     if F["findings"]:
         h.append("<section class='findings' aria-labelledby='wf'><h3 id='wf'>What failed and why</h3><ul>" + "".join(f"<li>{esc(x)}</li>" for x in F["findings"]) + "</ul><p class='muted'>Facts measured in the selected run. They show where the time or errors occurred; they do not identify the underlying cause, which needs the application team's investigation.</p></section>")
-    recs = recommendations(d, F, hist, peak)
+    series, series_status, series_note = selected_series(hist, rid)
+    superseded = [x for x in hist if series_status.get(x[0]) == "Superseded"]
+    recs = recommendations(d, F, series, peak, superseded)
     h.append("<h2>Recommendations</h2><ol class='recs'>" + "".join(f"<li>{esc(x)}</li>" for x in recs) + "</ol><p class='muted'>Generated by fixed rules from the measured results; each point quotes the figure that triggered it.</p>")
     h.append("<h2>Requirement results</h2><div class='wrap'><table><tr><th>ID</th><th>Requirement</th><th>Priority</th><th>Result</th><th>Measured</th></tr>")
     cls = {"Met": "met", "Not met": "notmet", "Not measured at peak load": "nm", "Not measured": "nm", "Deferred": "def"}
@@ -228,13 +210,13 @@ def main():
         h.append(f"<tr><td>{esc(t)} {esc(F['tx_names'].get(t,''))}</td><td class='n'>{esc(F['share'].get(t,''))}</td>" + "".join(rep.tcell(v, k, row) for k in ("avg", "p(95)", "p(99)", "max")) + "</tr>")
     h.append("</table></div><p class='muted'>Values over their target are marked <span class='over'>&#9650;</span>.</p>")
     h.append("<h2>How the load was stepped up</h2>")
-    bp = breaking_points(hist)
+    bp = breaking_points(series)
     if bp: h.append("<ul>" + "".join(f"<li>{esc(x)}</li>" for x in bp) + "</ul>")
-    h.append(trend_chart(hist, F["rows"], tx_ids))
-    h.append("<div class='wrap'><table><tr><th>Run (UTC start)</th><th class='n'>Users</th><th>Profile</th><th>Verdict</th><th>Outcome</th><th class='n'>Requests</th><th class='n'>Failed</th>" + "".join(f"<th class='n'>{esc(t)} p95</th>" for t in tx_ids) + "<th>Report</th></tr>")
+    h.append(trend_chart(series, F["rows"], tx_ids))
+    h.append(f"<p class='muted'>{esc(series_note)}</p><div class='wrap'><table><tr><th>Run (UTC start)</th><th class='n'>Users</th><th>Profile</th><th>Series status</th><th>Verdict</th><th>Outcome</th><th class='n'>Requests</th><th class='n'>Failed</th>" + "".join(f"<th class='n'>{esc(t)} p95</th>" for t in tx_ids) + "<th>Report</th></tr>")
     for r, j, MM, ff in sorted(hist, key=lambda x: x[1].get("start_utc", "")):
         ol, oc = rep.outcome_label(j.get("outcome")); vw = VERDICT[ff["vcls"]]; rws = {x["id"]: x for x in ff["rows"]}
-        h.append(f"<tr{rep.ROWCLS['Not met'] if ff['vcls'] == 'bad' else ''}><td>{esc(j.get('start_utc'))}</td><td class='n'>{esc(j.get('vus'))}</td><td>{esc(j.get('profile'))}</td><td><span class='pill {VPILL[ff['vcls']]}'>{vw}</span></td><td><span class='pill {oc}'>{esc(ol)}</span></td><td class='n'>{int(rep.req_stats(MM)[0] or 0):,}</td><td class='n'>{(rep.req_stats(MM)[2] or 0)*100:.2f}%</td>"
+        h.append(f"<tr{rep.ROWCLS['Not met'] if ff['vcls'] == 'bad' else ''}><td>{esc(j.get('start_utc'))}</td><td class='n'>{esc(j.get('vus'))}</td><td>{esc(j.get('profile'))}</td><td>{esc(series_status.get(r, ''))}</td><td><span class='pill {VPILL[ff['vcls']]}'>{vw}</span></td><td><span class='pill {oc}'>{esc(ol)}</span></td><td class='n'>{int(rep.req_stats(MM)[0] or 0):,}</td><td class='n'>{(rep.req_stats(MM)[2] or 0)*100:.2f}%</td>"
                  + "".join(rep.tcell(MM[f'transaction_duration{{transaction:{t}}}'], "p(95)", rws.get(t, {})) if f'transaction_duration{{transaction:{t}}}' in MM else "<td class='n'>&ndash;</td>" for t in tx_ids) + f"<td><a href='runs/{esc(r)}/report.html'>open report for {esc(j.get('vus'))} user{'' if j.get('vus') == 1 else 's'}</a></td></tr>")
     h.append("</table></div>" + (f"<p class='muted'>{excluded} run(s) that failed before producing results are not listed.</p>" if excluded else ""))
     if mon and mon.get("samples"):

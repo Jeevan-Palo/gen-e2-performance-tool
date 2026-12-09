@@ -7,6 +7,8 @@ description: Build the client pack (cover summary, BRD as HTML, every run's repo
 
 The pack is built only by `tools/clientpack.py`. It writes `projects/<client>/<app>/client-pack/<app>-<run-id>/` (open `index.html`) and a `.zip` next to it. It sends nothing anywhere.
 
+The cover keeps Recommendations near the top as an executive summary. Each detailed run report follows the report-builder skill: Recommendations is its final numbered section, after evidence.
+
 ## Procedure
 1. Check that the BRD and a passed load run exist: `python tools/brd.py check` and the `runs/` folder. If the BRD has missing must-haves, the tool refuses; tell the user what is missing.
 2. Ask the user which run to base the pack on if they care (with a copy-paste example such as `use the default run`); by default the tool picks the passed load run with the most users (preferring one at or above the BRD peak).

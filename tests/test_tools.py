@@ -318,12 +318,58 @@ class TestReportAndPack(unittest.TestCase):
         for f in ("index.html", "brd.html", "manifest.json"): self.assertTrue(os.path.exists(os.path.join(pack, folder, f)), f)
         self.assertIn("r2", folder)
         self.assertIn(">PASS<", open(os.path.join(pack, folder, "index.html"), encoding="utf-8").read())
+        report_page = open(os.path.join(pack, folder, "runs", "r2", "report.html"), encoding="utf-8").read()
+        headings = re.findall(r"<h2>.*?</h2>", report_page)
+        self.assertIn("<h2>7. Safety rules and outcome</h2>", report_page)
+        self.assertEqual(headings[-1], "<h2>9. Recommendations</h2>")
+        self.assertLess(report_page.index("Evidence files"), report_page.index("Recommendations"))
         tool("testplan.py", d)
         for f in (os.path.join(pack, folder, "index.html"), os.path.join(pack, folder, "brd.html"), os.path.join(pack, folder, "runs", "r2", "report.html"), os.path.join(d, "test-plan.html")):
             pg = open(f, encoding="utf-8").read()   # PALO IT theme: inline wordmark and P-icon, one h1 in the header, no external images
             self.assertIn("aria-label='PALO IT'", pg, f); self.assertIn("class='brand-foot'", pg, f); self.assertEqual(pg.count("<h1"), 1, f); self.assertNotIn("<img", pg, f)
         open(os.path.join(d, "runs", "r2", "k6-output.txt"), "a").write("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghij\n")
         rc, out = tool("clientpack.py", d); self.assertNotEqual(rc, 0); self.assertIn("Secret-like", out)
+    def test_report_recommendations_call_out_conditions_and_tail_cpu(self):
+        import report
+        d = make_project(self.tmp, runs=[("r1", "load", 10, "passed", 80)])
+        bp = os.path.join(d, "brd.yaml"); brd = yaml.safe_load(open(bp))
+        brd["test_types"].extend([{"type": "Stress", "needed": "no"}, {"type": "Spike", "needed": "no"}, {"type": "Endurance (soak)", "needed": "no"}])
+        yaml.safe_dump(brd, open(bp, "w"))
+        rd = os.path.join(d, "runs", "r1")
+        sp = os.path.join(rd, "summary.json"); summary = json.load(open(sp))
+        summary["metrics"]["transaction_duration{transaction:T2}"]["max"] = 2817
+        json.dump(summary, open(sp, "w"))
+        monitoring = {
+            "source": "docker_stats", "interval_seconds": 5, "duration_s": 30, "steady_window_s": [5, 25],
+            "samples": [{"t_s": t, "series": name, "cpu_pct": cpu, "mem_mib": 10}
+                        for name, cpu in (("app", 95), ("k6 (load generator)", 5)) for t in (0, 15, 30)],
+            "summary": {"app": {"cpu_p95": 95.0, "cpu_max_run": 130.0},
+                        "k6 (load generator)": {"cpu_p95": 5.0, "cpu_max_run": 10.0}},
+        }
+        json.dump(monitoring, open(os.path.join(rd, "monitoring.json"), "w"))
+        page, facts = report.build(d, "r1")
+        for text in ("PASS under test conditions", "not production-readiness confirmation", "9. Recommendations",
+                     "Review CPU headroom on app", "2,817 ms", "not itself a p95 target failure",
+                     "Stress, Spike, Endurance (soak)", "6. Out of scope", "7. Safety rules and outcome"):
+            self.assertIn(text, page)
+        self.assertEqual(facts["vcls"], "ok")
+    def test_clientpack_marks_old_series_and_excludes_its_failure_from_summary(self):
+        d = make_project(self.tmp, runs=[
+            ("r-old-smoke", "smoke", 1, "passed", 50), ("r-old-load", "load", 10, "passed", 2500),
+            ("r-new-smoke", "smoke", 1, "passed", 50), ("r-new-load", "load", 10, "passed", 80)])
+        for rid, start in (("r-old-smoke", "2026-01-01T00:00:00Z"), ("r-old-load", "2026-01-01T00:10:00Z"),
+                           ("r-new-smoke", "2026-01-02T00:00:00Z"), ("r-new-load", "2026-01-02T00:10:00Z")):
+            rp = os.path.join(d, "runs", rid, "run.json"); run = json.load(open(rp)); run["start_utc"] = start; json.dump(run, open(rp, "w"))
+        old_summary_path = os.path.join(d, "runs", "r-old-load", "summary.json")
+        old_summary = json.load(open(old_summary_path)); old_summary["metrics"]["http_req_failed"]["value"] = 0.0196
+        json.dump(old_summary, open(old_summary_path, "w"))
+        rc, out = tool("clientpack.py", d, "--run", "r-new-load"); self.assertEqual(rc, 0, out)
+        root = os.path.join(d, "client-pack", "demo-app-r-new-load")
+        cover = open(os.path.join(root, "index.html"), encoding="utf-8").read()
+        self.assertIn("Superseded", cover)
+        self.assertIn("No request failed in the selected series", cover)
+        self.assertIn("Earlier runs marked Superseded recorded failed requests", cover)
+        self.assertNotIn("Failed requests first appeared in the selected series at 10 user(s)", cover)
     def test_dashboard_matches_report_and_writes_nothing(self):
         import report
         d = make_project(self.tmp, runs=[("r1", "smoke", 1, "passed", 50), ("r2", "load", 5, "passed", 80), ("r3", "load", 10, "thresholds_failed", 2500)])

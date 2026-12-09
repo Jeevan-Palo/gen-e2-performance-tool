@@ -268,6 +268,97 @@ def tcell(v, k, r):
     if t and v[k] > t: return f"<td class='n'><span class='over' title='Target {esc(ms(t))}'>{esc(ms(v[k]))} &#9650;</span></td>"
     return f"<td class='n'>{esc(ms(v[k]))}</td>"
 
+def readiness_qualifiers(F):
+    """Conditions that make a passing test result different from a general readiness claim."""
+    run, brd = F["run"], F["brd"]
+    out = []
+    if re.search(r"localhost|127\.0\.0\.1", str(run.get("target", ""))):
+        out.append("the application and load generator shared a local machine")
+    if str((brd.get("workload") or {}).get("basis", "")).lower() == "assumed":
+        out.append("the load model and targets are assumptions")
+    if str((brd.get("meta") or {}).get("status", "")).lower() == "draft":
+        out.append("the BRD is still Draft")
+    return out
+
+def recommendations(d, F, hist=(), peak=None, superseded=()):
+    """Deterministic follow-up items based on observed results and explicitly stated BRD scope."""
+    M, run, res, brd, mon = F["M"], F["run"], F["res"], F["brd"], F["mon"]
+    vus = run.get("vus")
+    out = []
+    for row in F["rows"]:
+        for k in ("95", "99"):
+            t, v = row.get("t" + k), row.get("p" + k)
+            if t and v > t:
+                sa = slowest_api(d, M, row["id"])
+                out.append(f"Speed up {row['id']} {F['tx_names'].get(row['id']) or ''}: its p{k} is {ms(v)} against a target of {ms(t)} at {vus} user(s) ({(v / t - 1) * 100:.0f}% over). "
+                           + (f"Start with {sa[0]} {sa[1]}, its slowest call (p95 {ms(sa[2])}), then profile the other calls in this transaction. " if sa else "")
+                           + "Re-run the same load step afterwards to confirm the gain.")
+                break
+    fail = req_stats(M)[2] or 0
+    if fail > 0:
+        with open(os.path.join(F["rdir"], "summary.json"), encoding="utf-8") as f:
+            cf = check_fails(json.load(f))
+        out.append(f"Find out why {fail*100:.2f}% of requests failed at {vus} user(s)" + (f" (check '{cf[0][0]}' failed {cf[0][1]:,} times)" if cf else "")
+                   + f": review the application and server logs for {run.get('start_utc')} to {run.get('end_utc')} UTC.")
+    if int((M.get("blocked_responses") or {}).get("count") or 0):
+        out.append("Requests were blocked or throttled (429/503): agree a rate-limit exemption or a dedicated test environment with the environment owner before the next run.")
+    if run.get("outcome") == "aborted_by_threshold":
+        out.append(f"The run at {vus} user(s) was stopped by a safety rule; fix the points above before stepping the load up again.")
+    top = max([j.get("vus", 0) for _, j, _, _ in hist if j.get("profile") == "load"] or [run.get("vus", 0)])
+    if peak and top < peak:
+        out.append(f"Re-test at the agreed peak of {peak} users once the points above are addressed; the highest load tested so far is {top} user(s).")
+    if not (mon and mon.get("samples")):
+        out.append("Collect server CPU and memory during the next run (monitoring in environments.yaml), so slow responses can be linked to server load.")
+    else:
+        k6s = generator_stats(mon)
+        if (k6s.get("cpu_max_run") or 0) >= 100:
+            out.append(f"The load generator peaked at {k6s['cpu_max_run']:.0f}% CPU; run {tool_name(run)} on a machine with spare cores so it does not distort the timings.")
+        for name, stats in sorted((mon.get("summary") or {}).items()):
+            if is_generator(name):
+                continue
+            cpu95, cpu_max = stats.get("cpu_p95"), stats.get("cpu_max_run")
+            if (isinstance(cpu95, (int, float)) and cpu95 >= 80) or (isinstance(cpu_max, (int, float)) and cpu_max >= 100):
+                values = []
+                if isinstance(cpu95, (int, float)): values.append(f"p95 {cpu95:.1f}%")
+                if isinstance(cpu_max, (int, float)): values.append(f"maximum {cpu_max:.1f}%")
+                out.append(f"Review CPU headroom on {name}: {' and '.join(values)}; treat these sampled values as indicators, not agreed acceptance targets.")
+    if re.search(r"localhost|127\.0\.0\.1", str(run.get("target", ""))):
+        out.append("Run the load tool on a separate machine from the application, so they do not compete for CPU.")
+    if str((brd.get("workload") or {}).get("basis", "")).lower() == "assumed":
+        out.append("Confirm the load model and targets with the business owner; they are currently assumptions of the test lead.")
+    nop = [x["r"]["id"] for x in res if not str(x["r"].get("priority") or "").strip()]
+    if nop: out.append(f"Set a priority (Must, Should or Could) for {', '.join(nop)} in the BRD, so the importance of each result is clear.")
+    dfr = [x["r"]["id"] for x in res if x["status"] == "Deferred"]
+    if dfr: out.append(f"Plan a later test phase for the deferred requirement(s) {', '.join(dfr)}.")
+    oi = [o for o in (brd.get("open_items") or []) if str(o.get("status", "")).lower() == "open" and o.get("question")]
+    if oi: out.append(f"Close the {len(oi)} open item(s) listed below before the results are signed off.")
+    if run.get("profile") == "load":
+        maxima = []
+        for row in F["rows"]:
+            target = row.get("t95")
+            stats = M.get(f"transaction_duration{{transaction:{row['id']}}}") or {}
+            maximum = stats.get("max")
+            if target and isinstance(maximum, (int, float)) and maximum > target:
+                maxima.append((maximum, row, target))
+        if maxima:
+            maximum, row, target = max(maxima, key=lambda x: x[0])
+            out.append(f"Review the slowest observed transaction maximum: {row['id']} {F['tx_names'].get(row['id']) or ''} reached {ms(maximum)}; the defined target is p95 < {ms(target)}, so this maximum is not itself a p95 target failure. Agree a separate tail-latency target if these outliers matter.")
+        not_in_scope = [str(x.get("type")) for x in (brd.get("test_types") or [])
+                        if str(x.get("type", "")).lower() in ("stress", "spike", "endurance (soak)")
+                        and str(x.get("needed", "")).lower() in ("no", "false")]
+        if not_in_scope:
+            out.append(f"No capacity-above-peak or sustained-load result is provided; the BRD marks {', '.join(not_in_scope)} as not needed. Agree approved scope and limits if those questions need answers.")
+    if superseded:
+        earlier_failures = []
+        for _, old_run, old_metrics, _ in superseded:
+            old_fail = req_stats(old_metrics)[2] or 0
+            if old_fail > 0:
+                earlier_failures.append(f"{old_run.get('vus')} user(s): {old_fail*100:.2f}%")
+        if earlier_failures:
+            out.append(f"Earlier runs marked Superseded recorded failed requests ({'; '.join(earlier_failures)}). They are excluded from the selected-series trend; document their investigation and disposition before sign-off.")
+    if F["vcls"] == "ok": out.insert(0, f"Keep this run as a performance baseline at {vus} users for future comparisons.")
+    return out
+
 CSS = brand.CSS
 
 def build(d, run_id=None):
@@ -325,6 +416,10 @@ def build(d, run_id=None):
         ("Run", rid), ("Test window (UTC)", f"{run.get('start_utc')} to {run.get('end_utc')}"), ("Load", f"{run.get('vus')} user(s), {run.get('profile')}"),
         ("Profile", f"ramp-up {run.get('ramp_up')}, steady {run.get('steady')}, ramp-down {run.get('ramp_down')}" if run.get("profile") == "load" else "1 user, 1 pass"),
         ("Environment", f"{run.get('env')} ({run.get('env_type')})"), ("Target", run.get("target")), ("BRD", f"v{meta.get('version')} ({meta.get('status')})"), ("Tool", (run.get("tool_version") or run.get("k6_version") or "").split(" (")[0])]) + "</div>")
+    qualifiers = readiness_qualifiers({"run": run, "brd": brd})
+    if vcls == "ok" and qualifiers:
+        vtxt = "PASS under test conditions: all active requirements met"
+        vsub += " This is not production-readiness confirmation; " + "; ".join(qualifiers) + "."
     P.append(f"<div class='banner {vcls}'><b>{esc(vtxt)}</b><small>{esc(vsub)}</small></div>")
     fnd = findings(d, M, summ, run, res, rmap, tx_names, errline)
     if fnd: P.append("<section class='findings' aria-labelledby='wf'><h3 id='wf'>What failed and why</h3><ul>" + "".join(f"<li>{esc(x)}</li>" for x in fnd) + f"</ul><p class='muted'>Each point is read from the {tool} output of this run.</p></section>")
@@ -366,16 +461,26 @@ def build(d, run_id=None):
     if str(wl.get("basis", "")).lower() == "assumed": lim.append("The load model and the targets are assumptions of the test lead, not figures agreed with a business owner.")
     if env.get("verified", {}).get("note"): lim.append("Environment check: " + str(env["verified"]["note"]) + ".")
     P.append("<h2>5. Limitations of this report</h2><ul>" + "".join(f"<li>{esc(x)}</li>" for x in lim) + "</ul>")
-    so = brd.get("scope_out") or []
-    if so: P.append("<h2>6. Out of scope in this phase</h2><ul>" + "".join(f"<li>{esc(x)}</li>" for x in so) + "</ul>")
-    oi = [o for o in (brd.get("open_items") or []) if str(o.get("status", "")).lower() == "open" and o.get("question")]
-    if oi: P.append("<h2>7. Open items</h2><ul>" + "".join(f"<li>{esc(o['question'])}</li>" for o in oi) + "</ul>")
-    ab = brd.get("abort_conditions") or []
-    P.append("<h2>8. Safety rules and outcome</h2><p>Run outcome: <span class='pill " + outcome_label(run.get("outcome"))[1] + "'>" + esc(outcome_label(run.get("outcome"))[0]) + f"</span> ({tool} code <code>" + esc(run.get("outcome")) + "</code>, exit code " + esc(run.get("exit_code")) + "). Authorisation to test this environment: <b>" + esc(run.get("authorisation")) + "</b>.</p>" + ("<table><tr><th>Stop condition</th><th>Threshold</th><th>Action</th></tr>" + "".join(f"<tr><td>{esc(x.get('condition'))}</td><td>{esc(x.get('threshold'))}</td><td>{esc(x.get('action'))}</td></tr>" for x in ab) + "</table>" if ab else ""))
-    P.append("<h2>9. Evidence files</h2><table><tr><th>File</th><th>SHA-256 (first 16)</th></tr>" + "".join(f"<tr><td><code>runs/{esc(rid)}/{f}</code></td><td><code>{sha(os.path.join(rdir, f))}</code></td></tr>" for f in ("run.json", "summary.json", run.get("output_file", "k6-output.txt")) + (("results.jtl",) if os.path.exists(os.path.join(rdir, "results.jtl")) else ())) + "</table>" + (f"<p>Detailed k6 charts: <a href='dashboard.html'>dashboard.html</a> (open from the same folder).</p>" if dash else "") + f"<details><summary>Command used</summary><p><code>{esc(run.get('command'))}</code></p></details>")
-    P.append(f"<footer>Generated {datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d %H:%M')} UTC by tools/report.py. Figures are read directly from the {tool} output files; nothing is edited by hand. Prepared by: {esc(meta.get('prepared_by')) or 'not stated'}.</footer>" + brand.doc_end())
     facts = {"brd": brd, "meta": meta, "run": run, "rid": rid, "rdir": rdir, "res": res, "vcls": vcls, "vtxt": vtxt, "vsub": vsub, "peak": peak,
-             "lim": lim, "rows": rows, "share": share, "tx_names": tx_names, "env": env, "mon": mon, "M": M, "dash": dash, "findings": fnd, "rmap": rmap}
+             "lim": lim, "rows": rows, "share": share, "tx_names": tx_names, "env": env, "M": M, "mon": mon, "dash": dash, "findings": fnd, "rmap": rmap}
+    section = 6
+    so = brd.get("scope_out") or []
+    if so:
+        P.append(f"<h2>{section}. Out of scope in this phase</h2><ul>" + "".join(f"<li>{esc(x)}</li>" for x in so) + "</ul>")
+        section += 1
+    oi = [o for o in (brd.get("open_items") or []) if str(o.get("status", "")).lower() == "open" and o.get("question")]
+    if oi:
+        P.append(f"<h2>{section}. Open items</h2><ul>" + "".join(f"<li>{esc(o['question'])}</li>" for o in oi) + "</ul>")
+        section += 1
+    ab = brd.get("abort_conditions") or []
+    P.append(f"<h2>{section}. Safety rules and outcome</h2><p>Run outcome: <span class='pill " + outcome_label(run.get("outcome"))[1] + "'>" + esc(outcome_label(run.get("outcome"))[0]) + f"</span> ({tool} code <code>" + esc(run.get("outcome")) + "</code>, exit code " + esc(run.get("exit_code")) + "). Authorisation to test this environment: <b>" + esc(run.get("authorisation")) + "</b>.</p>" + ("<table><tr><th>Stop condition</th><th>Threshold</th><th>Action</th></tr>" + "".join(f"<tr><td>{esc(x.get('condition'))}</td><td>{esc(x.get('threshold'))}</td><td>{esc(x.get('action'))}</td></tr>" for x in ab) + "</table>" if ab else ""))
+    section += 1
+    P.append(f"<h2>{section}. Evidence files</h2><table><tr><th>File</th><th>SHA-256 (first 16)</th></tr>" + "".join(f"<tr><td><code>runs/{esc(rid)}/{f}</code></td><td><code>{sha(os.path.join(rdir, f))}</code></td></tr>" for f in ("run.json", "summary.json", run.get("output_file", "k6-output.txt")) + (("results.jtl",) if os.path.exists(os.path.join(rdir, "results.jtl")) else ())) + "</table>" + (f"<p>Detailed k6 charts: <a href='dashboard.html'>dashboard.html</a> (open from the same folder).</p>" if dash else "") + f"<details><summary>Command used</summary><p><code>{esc(run.get('command'))}</code></p></details>")
+    section += 1
+    recs = recommendations(d, facts, peak=peak)
+    P.append(f"<h2>{section}. Recommendations</h2>" + ("<ol>" + "".join(f"<li>{esc(x)}</li>" for x in recs) + "</ol>" if recs else "<p>No additional actions were triggered by the measured results.</p>") +
+             "<p class='muted'>Generated by fixed rules from the measured results and BRD scope; recommendations are not additional acceptance criteria.</p>")
+    P.append(f"<footer>Generated {datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d %H:%M')} UTC by tools/report.py. Figures are read directly from the {tool} output files; nothing is edited by hand. Prepared by: {esc(meta.get('prepared_by')) or 'not stated'}.</footer>" + brand.doc_end())
     return "\n".join(P), facts
 
 def main():
