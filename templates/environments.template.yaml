@@ -15,9 +15,22 @@ environments:
     max_vus: 50                      # hard cap for this environment (runs are refused above it)
     max_run_minutes: 20
     test_windows: ""
-    monitoring: {source: none, detail: ""}    # docker_stats | azure | dynatrace | client_apm | none
+    monitoring: {source: none, detail: ""}    # docker_stats | azure | aws | dynatrace | client_apm | none
     # docker_stats example: {source: docker_stats, detail: "CPU and memory of the app containers", containers: [app-api-1, app-db-1], interval_seconds: 5}
-    # azure, dynatrace, client_apm: collectors not built yet
+    # azure, aws and dynatrace are queried after the run for its UTC window; interval_seconds 60 or 300; settle_seconds (0-900, default 180) = max wait for late metrics.
+    # cpu_metric / memory_metric are optional where a default exists (see tools/monitor.py); memory_unit: percent | bytes | megabytes (aws, dynatrace).
+    # azure example (uses your `az login`; nothing secret here):
+    #   {source: azure, detail: "App Service plan and database", interval_seconds: 60, resources: [
+    #     {name: shop-plan, id: /subscriptions/<sub-id>/resourceGroups/shop-rg/providers/Microsoft.Web/serverfarms/shop-plan},
+    #     {name: shop-db, id: /subscriptions/<sub-id>/resourceGroups/shop-rg/providers/Microsoft.DBforPostgreSQL/flexibleServers/shop-db}]}
+    # aws example (uses an AWS CLI profile or SSO; profile is optional):
+    #   {source: aws, detail: "ECS service and RDS", region: ap-southeast-1, profile: shop-staging, interval_seconds: 60, resources: [
+    #     {name: shop-api, namespace: AWS/ECS, dimensions: {ClusterName: shop, ServiceName: shop-api}},
+    #     {name: shop-db, namespace: AWS/RDS, dimensions: {DBInstanceIdentifier: shop-db}}]}
+    # dynatrace example (the API token, scope metrics.read, is read from the env var NAMED here):
+    #   {source: dynatrace, detail: "App hosts", url: "https://abc12345.live.dynatrace.com", token_env_var: DT_API_TOKEN, interval_seconds: 60, resources: [
+    #     {name: shop-api-host, entity: HOST-0123456789ABCDEF}]}
+    # client_apm: collector not built yet
     comparison_with_production: ""
     third_party_services: ""
     test_data: ""                    # accounts and data needed here (no credentials)

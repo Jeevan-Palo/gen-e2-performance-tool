@@ -1,14 +1,14 @@
 """Tests for the harness tools. Run from the repo root:  python -m unittest discover -s tests -v
 Uses only the standard library and PyYAML. Tests that need k6 are skipped when k6 is not installed (set K6_BIN or put k6 on PATH)."""
 from pathlib import Path
-import os, sys, json, shutil, subprocess, tempfile, threading, unittest, yaml, re
+import os, sys, json, shutil, subprocess, tempfile, threading, time, unittest, yaml, re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLS = os.path.join(ROOT, "tools")
 sys.path.insert(0, TOOLS)
 K6 = shutil.which("k6") or os.environ.get("K6_BIN")
-SKELETON = os.path.join(ROOT, ".github", "skills", "k6-script-builder", "reference-skeleton.js")
+SKELETON = os.path.join(ROOT, ".github", "skills", "perf-k6-script-builder", "reference-skeleton.js")
 
 def tool(name, *args, env=None):
     r = subprocess.run([sys.executable, os.path.join(TOOLS, name), *args], capture_output=True, text=True, env={**os.environ, **(env or {})})
@@ -73,7 +73,7 @@ environments:
 
 class TestLint(unittest.TestCase):
     def test_start_project_continues_to_client_pack(self):
-        prompt = open(os.path.join(ROOT, ".github", "prompts", "start-project.prompt.md"), encoding="utf-8").read()
+        prompt = open(os.path.join(ROOT, ".github", "prompts", "perf-start-project.prompt.md"), encoding="utf-8").read()
         self.assertIn("continue end to end through the client pack", prompt)
         self.assertIn("tools/next.py", prompt)
         self.assertIn("brd.py advise", prompt); self.assertIn("run plan", prompt)
@@ -97,7 +97,7 @@ class TestLint(unittest.TestCase):
             open(runner, "w", encoding="utf-8").write(s.replace("tools: ['search', 'runCommands']", "tools: ['search', 'editFiles']"))
             orch = os.path.join(tmp, ".github", "agents", "perf-orchestrator.agent.md"); s = open(orch, encoding="utf-8").read()
             open(orch, "w", encoding="utf-8").write(s.replace("agent: perf-scripter", "agent: perf-nobody"))
-            e2e = os.path.join(tmp, ".github", "skills", "end-to-end", "SKILL.md"); s = open(e2e, encoding="utf-8").read()
+            e2e = os.path.join(tmp, ".github", "skills", "perf-end-to-end", "SKILL.md"); s = open(e2e, encoding="utf-8").read()
             open(e2e, "w", encoding="utf-8").write(s.replace("`failed_run`", "failed run"))
             lint.ROOT = tmp; problems = "\n".join(lint.lint())
             self.assertIn("must not have an edit tool", problems); self.assertIn("perf-nobody", problems); self.assertIn("gate `failed_run`", problems)
@@ -119,7 +119,7 @@ class TestLint(unittest.TestCase):
         try:
             for sub in (".github", "tools", "templates"): shutil.copytree(os.path.join(ROOT, sub), os.path.join(tmp, sub))
             write(os.path.join(tmp, "README.md"), "see tools/doesnotexist.py\n")
-            sk = os.path.join(tmp, ".github", "skills", "end-to-end", "SKILL.md")
+            sk = os.path.join(tmp, ".github", "skills", "perf-end-to-end", "SKILL.md")
             t = open(sk, encoding="utf-8").read().split("\n"); t[2] = "description: Loop on status: do the next stage"; open(sk, "w", encoding="utf-8").write("\n".join(t))
             ci = os.path.join(tmp, ".github", "copilot-instructions.md"); open(ci, "a").write("\n3. duplicate rule number\n")
             lint.ROOT = tmp; problems = "\n".join(lint.lint())
@@ -470,9 +470,9 @@ class TestOrchestration(unittest.TestCase):
 
     def test_jmeter_engine_routes_to_the_jmeter_skills_and_tools(self):
         d = self.ready(script=False); self.set_env(d, engine="jmeter")
-        rc, j = self.nxt(d); self.assertEqual((rc, j["stage"]["n"], j["skill"]), (1, 5, "jmeter-script-builder"))
+        rc, j = self.nxt(d); self.assertEqual((rc, j["stage"]["n"], j["skill"]), (1, 5, "perf-jmeter-script-builder"))
         add_jmeter(d); rc, j = self.nxt(d)
-        self.assertEqual((rc, j["stage"]["n"], j["skill"]), (1, 6, "jmeter-run")); self.assertIn("runjmeter.py", j["command"])
+        self.assertEqual((rc, j["stage"]["n"], j["skill"]), (1, 6, "perf-jmeter-run")); self.assertIn("runjmeter.py", j["command"])
 
     def test_missed_targets_stop_unless_the_plan_allows_packing(self):
         d = self.ready(runs=[("20260101T000000Z-local-smoke-1vu", "smoke", 1, "passed", 50), ("r-miss", "load", 5, "thresholds_failed", 2500)])
@@ -499,6 +499,49 @@ class TestMonitor(unittest.TestCase):
         self.assertEqual(monitor.parse_line("api|12.5%|45.2MiB / 7.6GiB|0.6%")["mem_mib"], 45.2); self.assertIsNone(monitor.parse_line("garbage"))
         s = [{"t_s": t, "series": "a", "cpu_pct": c, "mem_mib": 10} for t, c in [(0, 90), (10, 20), (20, 30), (30, 40), (40, 5)]]
         r = monitor.summarise(s, [10, 30])["a"]; self.assertEqual(r["cpu_avg"], 30.0); self.assertEqual(r["cpu_max_run"], 90.0)
+
+    def test_cloud_monitoring_config(self):
+        import envconf
+        base = {"type": "staging", "base_url": "https://h", "owner": "me", "authorisation": "confirmed_by_owner", "max_vus": 5, "max_run_minutes": 5}
+        rid = "/subscriptions/s1/resourceGroups/rg/providers/Microsoft.Web/serverfarms/plan"
+        probs = lambda m: envconf.problems({"active": "a", "environments": {"a": {**base, "monitoring": m}}})[0]
+        self.assertEqual(probs({"source": "azure", "resources": [{"name": "plan", "id": rid}]}), [])
+        self.assertTrue(any("set cpu_metric" in p for p in probs({"source": "azure", "resources": [{"name": "x", "id": rid.replace("Web/serverfarms", "Cache/redis")}]})))
+        self.assertTrue(any("region" in p for p in probs({"source": "aws", "resources": [{"name": "api", "namespace": "AWS/ECS", "dimensions": {"ClusterName": "c"}}]})))
+        self.assertTrue(any("token_env_var" in p for p in probs({"source": "dynatrace", "url": "https://x.live.dynatrace.com", "token_env_var": "dt-abc.123", "resources": [{"name": "h", "entity": "HOST-0A"}]})))
+
+    def test_cloud_fetch_converts_units(self):
+        import monitor
+        t0 = 1_700_000_040.0; ts = lambda t: monitor.iso(t)
+        az = {"CpuPercentage": ("Percent", 40.0), "UsageNanoCores": ("NanoCores", 5e8), "WorkingSetBytes": ("Bytes", 100 * 1024**2), "MemoryPercentage": ("Percent", 70.0)}
+        def fake_cli(cmd, timeout=120):
+            if cmd[0] == "az":
+                unit, v = az[cmd[cmd.index("--metrics") + 1]]
+                return {"value": [{"unit": unit, "timeseries": [{"data": [{"timeStamp": ts(t0 - 120), "average": 1.0}, {"timeStamp": ts(t0), "average": v}]}]}]}, None
+            q = json.loads(cmd[cmd.index("--metric-data-queries") + 1]); self.assertEqual(q[0]["MetricStat"]["Metric"]["Dimensions"], [{"Name": "ClusterName", "Value": "c"}])
+            return {"MetricDataResults": [{"Id": x["Id"], "Timestamps": [ts(t0)], "Values": [55.0]} for x in q]}, None
+        old = monitor.run_json, monitor.http_json; monitor.run_json = fake_cli
+        monitor.http_json = lambda url, h, timeout=60: ({"result": [{"data": [{"timestamps": [int(t0 * 1000)], "values": [123.0 * 1024**2 if "workingSet" in url else 33.0]}]}]}, None) if h["Authorization"] == "Api-Token tok" else (None, "401")
+        os.environ["DT_TEST_TOKEN"] = "tok"
+        try:
+            m = {"source": "azure", "resources": [{"name": "plan", "id": "/subscriptions/s/resourceGroups/g/providers/Microsoft.Web/serverfarms/p"},
+                                                  {"name": "app", "id": "/subscriptions/s/resourceGroups/g/providers/Microsoft.App/containerApps/a"}]}
+            series, errs = monitor.cloud_query(m, t0, t0 + 60); self.assertEqual(errs, [])
+            rows = {r["series"]: r for r in monitor.to_samples(series, t0, t0 + 60)}  # the bucket 2 minutes before the run is dropped
+            self.assertEqual(len(rows), 2); self.assertEqual((rows["plan"]["cpu_pct"], rows["plan"]["mem_pct"]), (40.0, 70.0))
+            self.assertEqual((rows["app"]["cpu_pct"], rows["app"]["mem_mib"]), (50.0, 100.0))
+            s, errs = monitor.cloud_query({"source": "aws", "region": "ap-southeast-1", "resources": [{"name": "api", "namespace": "AWS/ECS", "dimensions": {"ClusterName": "c"}}]}, t0, t0 + 60)
+            self.assertEqual((s["api"]["cpu"][0][1], s["api"]["mem"][0][1:], errs), (55.0, ("mem_pct", 55.0), []))
+            dt = {"source": "dynatrace", "url": "https://x.live.dynatrace.com", "token_env_var": "DT_TEST_TOKEN", "resources": [{"name": "pg", "entity": "PROCESS_GROUP_INSTANCE-0A"}]}
+            s, errs = monitor.cloud_query(dt, t0, t0 + 60); self.assertEqual((s["pg"]["cpu"][0][1], s["pg"]["mem"][0][1:], errs), (33.0, ("mem_mib", 123.0), []))
+            del os.environ["DT_TEST_TOKEN"]; self.assertIn("not set", monitor.cloud_query(dt, t0, t0 + 60)[1][0])
+            smp = monitor.CloudSampler({**m, "settle_seconds": 0}).start()
+            monitor.FETCH["azure"], fa = (lambda m, a, b: ({"plan": {"cpu": [(smp.t0, 12.0)], "mem": [(smp.t0, "mem_pct", 60.0)]}}, [])), monitor.FETCH["azure"]
+            try: out = smp.stop([0, 10])
+            finally: monitor.FETCH["azure"] = fa
+            self.assertEqual((out["status"], out["summary"]["plan"]["cpu_avg"], out["summary"]["plan"]["mem_max_pct"], out["summary"]["plan"]["mem_max_mib"]), ("collected", 12.0, 60.0, None))
+        finally:
+            monitor.run_json, monitor.http_json = old; os.environ.pop("DT_TEST_TOKEN", None)
 
 
 class _H(BaseHTTPRequestHandler):
@@ -595,7 +638,7 @@ class TestRunGuards(unittest.TestCase):
 
 
 JMETER = os.environ.get("JMETER_BIN") or shutil.which("jmeter")
-JSKELETON = os.path.join(ROOT, ".github", "skills", "jmeter-script-builder", "reference-skeleton.jmx")
+JSKELETON = os.path.join(ROOT, ".github", "skills", "perf-jmeter-script-builder", "reference-skeleton.jmx")
 JMAP = """
 requirements:
   - {requirement: PR-01, metric: "transaction_duration{transaction:T2}", threshold: "p(95)<2000"}

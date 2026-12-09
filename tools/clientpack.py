@@ -220,10 +220,10 @@ def main():
                  + "".join(rep.tcell(MM[f'transaction_duration{{transaction:{t}}}'], "p(95)", rws.get(t, {})) if f'transaction_duration{{transaction:{t}}}' in MM else "<td class='n'>&ndash;</td>" for t in tx_ids) + f"<td><a href='runs/{esc(r)}/report.html'>open report for {esc(j.get('vus'))} user{'' if j.get('vus') == 1 else 's'}</a></td></tr>")
     h.append("</table></div>" + (f"<p class='muted'>{excluded} run(s) that failed before producing results are not listed.</p>" if excluded else ""))
     if mon and mon.get("samples"):
-        h.append("<h2>Server resources during the selected run</h2><p class='muted'>CPU % follows Docker: 100% = one full core. Averages cover the steady phase.</p><table><tr><th>Component</th><th class='n'>CPU avg</th><th class='n'>CPU p95</th><th class='n'>CPU max</th><th class='n'>Memory avg</th><th class='n'>Memory max</th></tr>")
+        h.append(f"<h2>Server resources during the selected run</h2><p class='muted'>{esc(mon.get('cpu_note') or 'CPU % follows Docker: 100% = one full core')}. Averages cover the steady phase.</p><table><tr><th>Component</th><th class='n'>CPU avg</th><th class='n'>CPU p95</th><th class='n'>CPU max</th><th class='n'>Memory avg</th><th class='n'>Memory max</th></tr>")
         for n, v in sorted((mon.get("summary") or {}).items(), key=lambda kv: (rep.is_generator(kv[0]), kv[0])):
             f1 = lambda x, u: f"{x:,.1f} {u}" if x is not None else "&ndash;"
-            h.append(f"<tr><td>{esc(n)}</td><td class='n'>{f1(v.get('cpu_avg'),'%')}</td><td class='n'>{f1(v.get('cpu_p95'),'%')}</td><td class='n'>{f1(v.get('cpu_max_run'),'%')}</td><td class='n'>{f1(v.get('mem_avg_mib'),'MiB')}</td><td class='n'>{f1(v.get('mem_max_mib'),'MiB')}</td></tr>")
+            h.append(f"<tr><td>{esc(n)}</td><td class='n'>{f1(v.get('cpu_avg'),'%')}</td><td class='n'>{f1(v.get('cpu_p95'),'%')}</td><td class='n'>{f1(v.get('cpu_max_run'),'%')}</td><td class='n'>{f1(v.get('mem_avg_mib'),'MiB') if v.get('mem_avg_mib') is not None else f1(v.get('mem_avg_pct'),'%')}</td><td class='n'>{f1(v.get('mem_max_mib'),'MiB') if v.get('mem_max_mib') is not None else f1(v.get('mem_max_pct'),'%')}</td></tr>")
         h.append("</table>")
     h.append("<h2>What this result does and does not show</h2><ul>" + "".join(f"<li>{esc(x)}</li>" for x in F["lim"]) + "</ul>")
     so = F["brd"].get("scope_out") or []

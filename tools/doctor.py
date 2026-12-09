@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check that this machine can run the harness. Usage: python tools/doctor.py   (from anywhere; exit 1 on a FAIL)
-FAIL = nothing will work until fixed (Python version, PyYAML, repo files). WARN = one stage will not work (k6, pandoc, docker).
+FAIL = nothing will work until fixed (Python version, PyYAML, repo files). WARN = one stage will not work (k6, pandoc, docker, az, aws).
 Uses only the standard library so it still runs when PyYAML is missing.
 """
 import sys, os, re, shutil, subprocess, glob
@@ -50,6 +50,10 @@ def checks():
     add("OK" if k6 else "WARN", "k6", version_of([k6, "version"]) if k6 else "not found", "" if k6 else "Needed for stages 5-7 (check and runs). Install: https://grafana.com/docs/k6/latest/set-up/install-k6/ (macOS: brew install k6)")
     pd = shutil.which("pandoc")
     add("OK" if pd else "WARN", "pandoc", version_of([pd, "--version"]) if pd else "not found", "" if pd else "Needed for the client Word file (stage 1). Install: https://pandoc.org/installing.html (macOS: brew install pandoc)")
+    for exe, src, url in (("az", "azure", "https://learn.microsoft.com/cli/azure/install-azure-cli (macOS: brew install azure-cli), then az login"),
+                          ("aws", "aws", "https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html (macOS: brew install awscli), then aws configure sso or aws configure")):
+        w = shutil.which(exe)
+        add("OK" if w else "WARN", f"{exe} CLI (optional)", version_of([w, "--version"]) if w else "not found", "" if w else f"Optional: needed only when monitoring source is {src}. Install: {url}")
     dk = shutil.which("docker")
     if not dk: add("WARN", "docker", "not found", "Only needed when monitoring source is docker_stats (stage 7). Install Docker Desktop or Rancher Desktop")
     else:

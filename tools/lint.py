@@ -66,7 +66,7 @@ def lint():
             if m not in known_skills: P.append(f"{rel(f)}: refers to skill '{m}', which does not exist")
         for m in set(re.findall(r"\.github/prompts/([A-Za-z0-9\-]+\.prompt\.md)", t)):
             if m not in known_prompts: P.append(f"{rel(f)}: refers to prompt {m}, which does not exist")
-    e2e = os.path.join(ROOT, ".github", "skills", "end-to-end", "SKILL.md")
+    e2e = os.path.join(ROOT, ".github", "skills", "perf-end-to-end", "SKILL.md")
     nx = os.path.join(ROOT, "tools", "next.py")
     if os.path.exists(e2e) and os.path.exists(nx):
         gates = re.search(r"(?s)GATES = \{(.*?)\n\}", read(nx))

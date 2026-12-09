@@ -11,7 +11,7 @@ import sys, os, re, yaml
 FILE = "environments.yaml"
 TYPES = {"local", "test", "staging", "production", "public"}
 AUTH = {"not_required", "confirmed_by_owner", "accepted_by_test_lead", "not_confirmed"}
-MON = {"docker_stats", "azure", "dynatrace", "client_apm", "none"}
+MON = {"docker_stats", "azure", "aws", "dynatrace", "client_apm", "none"}
 ENGINES = {"k6", "jmeter", "gatling"}
 EXEC_MODES = {"local", "kubernetes"}
 
@@ -81,6 +81,9 @@ def problems(cfg):
             if not isinstance(cs, list) or not cs or not all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", str(c)) for c in cs): P.append(f"{n}: monitoring.containers must be a list of container names for docker_stats")
             iv = mon.get("interval_seconds", 5)
             if not isinstance(iv, int) or not 2 <= iv <= 60: P.append(f"{n}: monitoring.interval_seconds must be a whole number from 2 to 60")
+        if mon.get("source") in ("azure", "aws", "dynatrace"):
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import monitor
+            P += monitor.config_problems(n, mon)
         if e.get("authorisation") == "accepted_by_test_lead" and blank(e.get("authorisation_note")):
             P.append(f"{n}: accepted_by_test_lead needs an authorisation_note (the test lead's own statement and date)")
         if e.get("authorisation") == "not_required" and e.get("type") in ("public", "production"):

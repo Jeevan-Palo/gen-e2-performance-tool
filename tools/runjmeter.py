@@ -197,7 +197,7 @@ def main():
     reader = JtlReader(jtl)
     watch = Watch(reader, tx_ids, a.profile, abort, planned + 120, lambda: stop_jmeter(p, port["n"])); watch.start()
     if mon_status == "ready":
-        import monitor; sampler = monitor.DockerSampler(mon_cfg.get("containers") or [], mon_cfg.get("interval_seconds", 5), pid=java_pid(p.pid), label="JMeter (load generator)").start()
+        import monitor; sampler = monitor.start_sampler(mon_cfg, pid=java_pid(p.pid), label="JMeter (load generator)")
     for line in p.stdout:
         m = re.search(r"StopTestNow.*on port (\d+)", line)
         if m: port["n"] = int(m.group(1))

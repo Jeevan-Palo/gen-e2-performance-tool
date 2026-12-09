@@ -1,5 +1,5 @@
 """PALO IT document theme shared by every generated HTML page (report, test plan, client pack).
-Adapted from the PALO IT template of the html-presentation skill for long-form documents, not slides.
+Adapted from the PALO IT template of the perf-html-presentation skill for long-form documents, not slides.
 Logos are inline SVG so each file stays self-contained; fonts load from Google Fonts with a system fallback offline.
 """
 import html

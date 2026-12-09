@@ -203,17 +203,23 @@ def monitoring_html(mon, run, env):
     if mon and mon.get("samples"):
         names = sorted({p["series"] for p in mon["samples"]}, key=lambda n: (is_generator(n), n))
         sm = mon.get("summary") or {}
-        h = [f"<p>Source: <b>{esc(mon.get('source'))}</b>, sampled about every {esc(mon.get('interval_seconds'))} s while the test ran. CPU % follows Docker: 100% = one full core. Averages and p95 cover the steady phase of the load profile; the maximum covers the whole run.</p>"]
+        how = "sampled about every {} s while the test ran" if mon.get("source") == "docker_stats" else "queried after the run for the run's UTC window at {} s resolution"
+        h = [f"<p>Source: <b>{esc(mon.get('source'))}</b>{' (' + esc(mon.get('resources')) + ')' if mon.get('resources') else ''}, {how.format(esc(mon.get('interval_seconds')))}. {esc(mon.get('cpu_note') or 'CPU % follows Docker: 100% = one full core')}. Averages and p95 cover the steady phase of the load profile; the maximum covers the whole run.</p>"]
+        if mon.get("errors"): h.append(f"<p class='muted'>Collection warnings: {esc('; '.join(mon['errors']))}</p>")
         h.append("<table><tr><th>Component</th><th class='n'>CPU avg</th><th class='n'>CPU p95</th><th class='n'>CPU max</th><th class='n'>Memory avg</th><th class='n'>Memory max</th><th class='n'>Samples</th></tr>")
         f = lambda v, u: f"{v:,.1f} {u}" if v is not None else "&ndash;"
+        mem = lambda r, k: f(r.get(f"mem_{k}_mib"), "MiB") if r.get(f"mem_{k}_mib") is not None or mon.get("source") == "docker_stats" else f(r.get(f"mem_{k}_pct"), "%")
         for n in names:
             r = sm.get(n) or {}
-            h.append(f"<tr><td>{esc(n)}</td><td class='n'>{f(r.get('cpu_avg'), '%')}</td><td class='n'>{f(r.get('cpu_p95'), '%')}</td><td class='n'>{f(r.get('cpu_max_run'), '%')}</td><td class='n'>{f(r.get('mem_avg_mib'), 'MiB')}</td><td class='n'>{f(r.get('mem_max_mib'), 'MiB')}</td><td class='n'>{esc(r.get('samples'))}</td></tr>")
+            h.append(f"<tr><td>{esc(n)}</td><td class='n'>{f(r.get('cpu_avg'), '%')}</td><td class='n'>{f(r.get('cpu_p95'), '%')}</td><td class='n'>{f(r.get('cpu_max_run'), '%')}</td><td class='n'>{mem(r, 'avg')}</td><td class='n'>{mem(r, 'max')}</td><td class='n'>{esc(r.get('samples'))}</td></tr>")
         h.append("</table>")
         tmax, band = mon.get("duration_s") or max(p["t_s"] for p in mon["samples"]), mon.get("steady_window_s")
         h.append("<h3>CPU over time</h3>" + line_chart(mon["samples"], "cpu_pct", "CPU %", names, tmax, band))
-        h.append("<h3>Memory over time</h3>" + line_chart(mon["samples"], "mem_mib", "Memory MiB", names, tmax, band))
-        h.append(f"<p class='muted'>The load generator ({esc(next((n for n in names if is_generator(n)), 'load tool').split(' (')[0])}) is shown so you can tell whether it, and not the application, was the bottleneck.</p>")
+        mib = [n for n in names if any(p.get("mem_mib") is not None for p in mon["samples"] if p["series"] == n)]
+        if mib: h.append("<h3>Memory over time</h3>" + line_chart(mon["samples"], "mem_mib", "Memory MiB", mib, tmax, band))
+        pct = [n for n in names if mon.get("source") != "docker_stats" and not any(p.get("mem_mib") is not None for p in mon["samples"] if p["series"] == n) and any(p.get("mem_pct") is not None for p in mon["samples"] if p["series"] == n)]
+        if pct: h.append("<h3>Memory % over time</h3>" + line_chart(mon["samples"], "mem_pct", "Memory %", pct, tmax, band))
+        if any(is_generator(n) for n in names): h.append(f"<p class='muted'>The load generator ({esc(next((n for n in names if is_generator(n)), 'load tool').split(' (')[0])}) is shown so you can tell whether it, and not the application, was the bottleneck.</p>")
         return "".join(h)
     st = (run.get("monitoring") or {})
     if st.get("status") == "unavailable": return f"<p class='muted'>Configured source <b>{esc(st.get('source'))}</b> could not be collected: {esc(st.get('note'))}</p>"

@@ -55,13 +55,13 @@ def guard(d, a):
     return ename, env, auth, base, cap_vus, (1 if a.profile == "smoke" else a.vus)
 
 def monitoring_preflight(env):
-    """Check the environment's monitoring source before a run. Returns (config, source, status, note); status 'ready' means start a DockerSampler."""
+    """Check the environment's monitoring source before a run. Returns (config, source, status, note); status 'ready' means start monitor.start_sampler."""
     mon_cfg = env.get("monitoring") or {}; mon_src = mon_cfg.get("source", "none"); mon_status, mon_note = "none", ""
-    if mon_src == "docker_stats":
+    if mon_src in ("docker_stats", "azure", "aws", "dynatrace"):
         import monitor
-        ok, why = monitor.docker_ready(mon_cfg.get("containers") or [])
+        ok, why = monitor.ready(mon_cfg)
         mon_status, mon_note = ("ready", "") if ok else ("unavailable", why)
-        print("MONITORING: docker_stats ready" if ok else f"MONITORING: docker_stats NOT available ({why}); the run continues without server-side data")
+        print(f"MONITORING: {mon_src} ready" if ok else f"MONITORING: {mon_src} NOT available ({why}); the run continues without server-side data")
     elif mon_src != "none":
         mon_status, mon_note = "not_built", f"collector for '{mon_src}' is not built yet"
         print(f"MONITORING: source '{mon_src}' is configured but its collector is not built yet; nothing is collected")
@@ -109,7 +109,7 @@ def main():
         kenv["K6_WEB_DASHBOARD"] = "true"; kenv["K6_WEB_DASHBOARD_EXPORT"] = os.path.join(rd, "dashboard.html")
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=kenv)
     if mon_status == "ready":
-        import monitor; sampler = monitor.DockerSampler(mon_cfg.get("containers") or [], mon_cfg.get("interval_seconds", 5), pid=p.pid).start()
+        import monitor; sampler = monitor.start_sampler(mon_cfg, pid=p.pid)
     for line in p.stdout: print(line, end=""); out.write(line); text.append(line)
     rc = p.wait(); end = utcnow(); out.close(); txt = "".join(text)
     mon_samples, mon_status, mon_note = monitoring_finish(sampler, a, rd, mon_status, mon_note)
