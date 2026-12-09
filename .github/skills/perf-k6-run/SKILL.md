@@ -1,6 +1,7 @@
 ---
 name: perf-k6-run
 description: Run the project's k6 script safely (smoke first, then load at the user count the user chooses), record the run with exact UTC start and end times, and report the outcome. Use for stages 6-7 (smoke and load runs) of the performance flow.
+argument-hint: 'project, users and durations, e.g. projects/PST/toolshop users 2, 4, 5'
 ---
 
 # k6 run (stages 6-7)

@@ -1,6 +1,7 @@
 ---
 name: perf-test-plan-builder
 description: Builds a structured, reviewable Performance Test Plan (test-plan.md) from brd.yaml, environments.yaml, and api-catalogue.yaml prior to load test execution.
+argument-hint: 'project folder, e.g. projects/PST/toolshop'
 ---
 
 # Test Plan Builder Skill

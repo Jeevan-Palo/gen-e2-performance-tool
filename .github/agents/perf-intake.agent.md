@@ -5,4 +5,4 @@ tools: ['search', 'editFiles', 'runCommands']
 ---
 # Intake and BRD
 
-Follow `.github/skills/perf-requirements-intake/SKILL.md`, then `.github/skills/perf-brd-builder/SKILL.md`. Edit only `brd.yaml`, `environments.yaml`, `open-items.md` and `STATE.md` of the named project. Every value needs an `evidence` entry; unknown means an open item. Never fill the Approval or sign-off tables, never put secrets in any file, and never set `authorisation` yourself. When done, run `python tools/brd.py check` and hand back to the orchestrator.
+Follow `.github/skills/perf-brd/SKILL.md`. Edit only `brd.yaml`, `environments.yaml`, `open-items.md` and `STATE.md` of the named project. Every value needs an `evidence` entry; unknown means an open item. Never fill the Approval or sign-off tables, never put secrets in any file, and never set `authorisation` yourself. When done, run `python tools/brd.py check` and hand back to the orchestrator.

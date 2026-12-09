@@ -13,7 +13,7 @@ Client documents in, a tested k6 load run and a client pack out. Copilot (VS Cod
 | Azure CLI / AWS CLI | only when monitoring source is `azure` / `aws` (stage 7) | `brew install azure-cli` then `az login` / `brew install awscli` then `aws configure sso` |
 
 ## Set up (once, about 5 minutes)
-1. Clone the whole repository (do not copy single folders; `.github/` holds the prompts and skills).
+1. Clone the whole repository (do not copy single folders; `.github/` holds the skills, slash commands and agents).
 2. Run `./setup.sh` (macOS/Linux) or `powershell -File setup.ps1` (Windows). It creates `.venv`, installs `requirements.txt` and runs the doctor.
    Do not use a bare `pip install`: on Homebrew and many Linux Pythons it is refused ("externally-managed-environment"). Always use the `.venv`.
 3. Open the folder in VS Code, accept the recommended extensions, and pick the interpreter `.venv` (Command Palette: *Python: Select Interpreter*). New terminals then use it, so `python` works.
@@ -22,12 +22,12 @@ Client documents in, a tested k6 load run and a client pack out. Copilot (VS Cod
 
 ## Use it
 Open Copilot Chat, switch to **Agent** mode, and type:
-- `/perf-run-end-to-end` for a new or existing project. It runs `python tools/next.py <project>`, does the next action and stops only at human gates (missing business facts, environment and authorisation, write actions, a failed or aborted run, sharing the pack).
+- `/perf-end-to-end` for a new or existing project. It runs `python tools/next.py <project>`, does the next action and stops only at human gates (missing business facts, environment and authorisation, write actions, a failed or aborted run, sharing the pack).
 - `/perf-start-project` to create a new project and go straight through to the client pack. If `.venv` is missing or PyYAML is unavailable in it, the command runs the platform setup script (`./setup.sh` on macOS/Linux, `powershell -File setup.ps1` on Windows) before starting; setup errors stop the workflow.
-- Or one stage at a time: `/perf-build-brd` (stage 1, ends at the client Word file), `/perf-set-environment` (2), `/perf-build-catalogue` (3), `/perf-check-target` (4), `/perf-build-script` (5), `/perf-run-test` (6-7), `/perf-build-report` (8), `/perf-build-pack` (9).
+- Or one stage at a time: `/perf-brd` (stage 1, ends at the client Word file), `/perf-environment-setup` (2), `/perf-api-catalogue` (3), `/perf-target-check` (4), `/perf-k6-script-builder` or `/perf-jmeter-script-builder` (5), `/perf-k6-run` or `/perf-jmeter-run` (6-7), `/perf-report-builder` (8), `/perf-client-pack` (9).
 - To see where a project stands, or resume after a break: `python tools/status.py projects/<client>/<app>` (all stages) or `python tools/next.py projects/<client>/<app>` (next action; exit code 2 means a human decides first).
 - Business (client) dashboard at any stage: ask Copilot to "show the client dashboard for projects/<client>/<app>" (skill `.github/skills/perf-client-dashboard/SKILL.md`, canvas extension in `.github/extensions/perf-client-dashboard/`), or `python tools/dashboard.py projects/<client>/<app>` for JSON. Read-only; it shows the same verdict as the report and the pack.
-- Optional: in the Copilot Chat agent picker choose **perf-orchestrator**; it hands each stage to a specialist agent from `.github/agents/`. Needs a VS Code version with custom agents; the prompts above work without it.
+- Optional: in the Copilot Chat agent picker choose **perf-orchestrator**; it hands each stage to a specialist agent from `.github/agents/`. Needs a VS Code version with custom agents; the slash commands above work without it.
 
 Put the client's files in `projects/<client>/<app>/sources/` before intake.
 
@@ -35,14 +35,14 @@ Put the client's files in `projects/<client>/<app>/sources/` before intake.
 
 | Stage | Slash command |
 |---|---|
-| 1 BRD + client Word file | `/perf-build-brd` |
-| 2 Environment | `/perf-set-environment` |
-| 3 API catalogue | `/perf-build-catalogue` |
-| 4 Target check | `/perf-check-target` |
-| 5 k6 script | `/perf-build-script` |
-| 6-7 Smoke and load runs | `/perf-run-test` |
-| 8 Report | `/perf-build-report` |
-| 9 Client pack | `/perf-build-pack` |
+| 1 BRD + client Word file | `/perf-brd` |
+| 2 Environment | `/perf-environment-setup` |
+| 3 API catalogue | `/perf-api-catalogue` |
+| 4 Target check | `/perf-target-check` |
+| 5 Load script | `/perf-k6-script-builder` or `/perf-jmeter-script-builder` |
+| 6-7 Smoke and load runs | `/perf-k6-run` or `/perf-jmeter-run` |
+| 8 Report | `/perf-report-builder` |
+| 9 Client pack | `/perf-client-pack` |
 
 ## The nine stages (as printed by `tools/status.py`)
 | # | Stage | Tool that does the work | Output |
@@ -79,7 +79,7 @@ Optional MCP: `.vscode/mcp.json` defines a Playwright MCP server for browser dis
 | `ModuleNotFoundError: No module named 'yaml'` | Not using the venv. Run `./setup.sh`, then use `.venv/bin/python` or open a new VS Code terminal after selecting the interpreter. |
 | `externally-managed-environment` on `pip install` | Do not install globally. Use `./setup.sh` (it uses `.venv`). |
 | `python: command not found` | Use `python3`, or `.venv/bin/python` (Windows: `.venv\Scripts\python`). |
-| `/perf-run-end-to-end` and other slash commands not listed | Use a recent VS Code and Copilot Chat, Agent mode, and keep `.vscode/settings.json` (`chat.promptFiles`, `chat.useAgentSkills`). Open the repo root as the workspace folder. |
+| `/perf-end-to-end` and other slash commands not listed | Use a recent VS Code and Copilot Chat, Agent mode with the Copilot harness, and keep `.vscode/settings.json` (`chat.useAgentSkills`); the slash commands are skills in `.github/skills/`. Open the repo root as the workspace folder. |
 | Skills not used | Same as above; also confirm `.github/skills/*/SKILL.md` exists (the doctor counts them). |
 | `k6 not found` | Install k6 (see Prerequisites) or set `K6_BIN` to its path. |
 | `pandoc is not installed` | Install pandoc. Only the client Word file needs it; status shows stage 1 as not complete until it is built. |

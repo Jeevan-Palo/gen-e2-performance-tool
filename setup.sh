@@ -9,4 +9,4 @@ command -v "$PY" >/dev/null || { echo "python3 not found. Install Python 3.9+ fi
 .venv/bin/python -m pip install --quiet -r requirements.txt
 .venv/bin/python tools/doctor.py
 echo
-echo "Done. In VS Code choose the interpreter .venv/bin/python, open Copilot Chat in Agent mode and type /perf-run-end-to-end."
+echo "Done. In VS Code choose the interpreter .venv/bin/python, open Copilot Chat in Agent mode and type /perf-end-to-end."

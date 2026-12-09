@@ -1,6 +1,7 @@
 ---
 name: perf-report-builder
 description: Generate the HTML performance execution report for a recorded run from the k6 results, the BRD and the environment. Use for stage 8 (report) of the performance flow.
+argument-hint: 'project folder and run, e.g. projects/PST/toolshop latest load run'
 ---
 
 # Report builder (stage 8)

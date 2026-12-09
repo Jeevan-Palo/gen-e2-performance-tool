@@ -1,6 +1,7 @@
 ---
 name: perf-client-pack
 description: Build the client pack (cover summary, BRD as HTML, every run's report and the evidence files, manifest and zip) from a finished project. Use for stage 9 (client pack) of the performance flow. Never sends anything.
+argument-hint: 'project folder, e.g. projects/PST/toolshop'
 ---
 
 # Client pack (stage 9)

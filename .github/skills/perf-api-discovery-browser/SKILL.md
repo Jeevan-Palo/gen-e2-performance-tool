@@ -27,7 +27,7 @@ A single happy-path click-through often misses secondary branches (filters, sort
    - Single HAR import: `python tools/catalogue.py import-har <catalogue> <file.har> <base_url>`
    - Multi-pass HAR merge & normalize: `python tools/discover_merge.py <pass1.har> <pass2.har> --base-url <base_url> --out <project>/discovered-api-catalogue.yaml` (then merge reviewed endpoints into `api-catalogue.yaml`).
 4. For every discovered API fill `transaction`, `step_order`, `page`, `business_flow`, `dynamic_values`, `depends_on`, `safe_to_load` and `side_effects`, only from what you observed. Set `evidence.source_type` to `browser` or `har`.
-5. Run `python tools/catalogue.py check <catalogue> <brd.yaml>` and fix or ask, as in the `perf-api-catalogue-from-sources` skill.
+5. Run `python tools/catalogue.py check <catalogue> <brd.yaml>` and fix or ask, as in the `perf-api-catalogue` skill.
 6. Update `STATE.md` and give the user a short summary: pages visited, APIs found, transactions still without APIs, write calls not discovered.
 
 ## Do not

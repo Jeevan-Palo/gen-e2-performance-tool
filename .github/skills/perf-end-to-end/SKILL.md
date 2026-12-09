@@ -1,9 +1,12 @@
 ---
 name: perf-end-to-end
 description: Run the whole performance-testing flow for a project by looping on tools/next.py (which builds on tools/status.py). Do the next unfinished stage with the right skill or tool, stop only at the human decisions listed below, and resume from the files after any interruption. Use when the user says to start or continue a project end to end.
+argument-hint: 'project folder, e.g. projects/PST/toolshop'
 ---
 
 # End to end
+
+Runs for the project the user names (ask which one if unclear; if it is new, do `/perf-start-project` first). For BRD gaps use `python tools/brd.py questions <brd.yaml>`: ask only those fields, no template placeholders, no repeated questions; mark unknown answers open and proceed. Start with `python tools/next.py <project folder>` and tell the user where the project stands (`python tools/status.py <project folder>` gives the full stage list).
 
 For `/perf-start-project`, before any harness command, check whether `.venv` exists and whether `.venv/bin/python -c "import yaml"` succeeds (Windows: `.venv\Scripts\python.exe -c "import yaml"`). If either check fails, run `./setup.sh` on macOS/Linux or `powershell -File setup.ps1` on Windows. Stop and show the setup error if the script fails; do not retry it. Once setup succeeds, use the `.venv` interpreter for every harness command and run `tools/doctor.py`.
 
@@ -18,9 +21,9 @@ For `/perf-start-project`, before any harness command, check whether `.venv` exi
 ## Stages
 | Stage | What to do | Skill or tool |
 |---|---|---|
-| 1 BRD | Read the sources, fill `brd.yaml`, ask for missing parameters, render the BRD, then build the client Word file with `python tools/brdexport.py <project>` and the mandatory Performance Test Plan (`test-plan.md` and `test-plan.html`) with `python tools/testplan.py <project>` (status shows either missing or stale; rebuild after any BRD or environment change) | `perf-requirements-intake`, `perf-brd-builder` |
+| 1 BRD | Read the sources, fill `brd.yaml`, ask for missing parameters, render the BRD, then build the client Word file with `python tools/brdexport.py <project>` and the mandatory Performance Test Plan (`test-plan.md` and `test-plan.html`) with `python tools/testplan.py <project>` (status shows either missing or stale; rebuild after any BRD or environment change) | `perf-brd` |
 | 2 Environment | Help the user fill `environments.yaml` (URL, owner, limits, monitoring); run `envconf.py check` | the user decides the values |
-| 3 Catalogue | Build `api-catalogue.yaml` from supplied files, else discover in the browser or from a HAR file | `perf-api-source-selector`, then `perf-api-catalogue-from-postman`, `perf-api-catalogue-from-sources` or `perf-api-discovery-browser` |
+| 3 Catalogue | Build `api-catalogue.yaml` from supplied files, else discover in the browser or from a HAR file | `perf-api-catalogue`, or `perf-api-discovery-browser` for a HAR file or browser discovery |
 | 4 Target check | `python tools/targetcheck.py <project>` (read calls only; if the catalogue needs a login, the user runs it in their own terminal with the `credentials_env_vars` exported, and it sends one login POST) | tool |
 | 5 Script | Generate the k6 script and pass `k6check.py`; with `engine: jmeter`, the JMeter test plan and `jmetercheck.py` | `perf-k6-script-builder` or `perf-jmeter-script-builder` |
 | 6 Smoke | `tools/runk6.py <project> --profile smoke` (`tools/runjmeter.py` with `engine: jmeter`) | `perf-k6-run` or `perf-jmeter-run` |
@@ -47,7 +50,7 @@ Steps must respect `max_vus` (first step at most 5, then at most 2x); `envconf.p
 Stop points that need judgement and are not detected by the tool (a write action outside the plan during discovery, an unexplained target-check difference, an app with no backend API) are listed below; raise them yourself.
 
 ## Stop and ask the user only for
-- Stage 1: the business facts and the "accept advised values" reply (see `perf-requirements-intake`), in one message. Never ask a field twice.
+- Stage 1: the business facts and the "accept advised values" reply (see `perf-brd`), in one message. Never ask a field twice.
 - Stage 1 Word file: never a stop. Build it, tell the user its path and the Stated / Advised / Assumed / Not evidenced / Open counts, say it is for the client to review and sign, then carry on. Do not wait for a signed return, and never fill its sign-off or send it.
 - Stage 2: the environment URL and owner if not given, and the `authorisation` value. Only the user sets authorisation; record their statement and date in `authorisation_note`.
 - Stage 3: a write action during discovery that is not in `run_plan.discovery_actions`. If the environment is `not_confirmed`, do not browse it.

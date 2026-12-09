@@ -1,5 +1,4 @@
 {
-  "chat.promptFiles": true,
   "chat.useAgentSkills": true,
   "python.defaultInterpreterPath": "${workspaceFolder}/.venv",
   "python.terminal.activateEnvironment": true,

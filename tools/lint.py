@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check the harness repo itself (not a project). Usage: python tools/lint.py   (from the repo root; exit 1 if anything is wrong)
-Checks: skill, prompt and agent frontmatter (handoff targets exist, the runner agent has no edit tool), every next.py gate described in the end-to-end skill, names, references to tools/skills/prompts that do not exist, rule numbering in
+Checks: skill and agent frontmatter (handoff targets exist, the execution agents have no edit tool), no deprecated prompt files, every next.py gate described in the end-to-end skill, names, references to tools/skills/slash commands that do not exist, rule numbering in
 copilot-instructions.md, tools compile, templates and project YAML parse, secret-like text. Requires PyYAML.
 """
 import sys, os, re, ast, glob, yaml
@@ -8,6 +8,7 @@ import sys, os, re, ast, glob, yaml
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SECRET = [re.compile(r"Bearer\s+[A-Za-z0-9\-_\.=]{20,}"), re.compile(r"eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"),
           re.compile(r"(?i)\b(password|passwd|secret|api[_-]?key)\b['\"]?\s*[:=]\s*['\"][^'\"\s<$\{]{8,}['\"]")]
+NO_EDIT_AGENTS = {"perf-target-checker", "perf-smoke-runner", "perf-load-runner", "perf-reporter", "perf-packager"}
 rel = lambda p: os.path.relpath(p, ROOT)
 
 def frontmatter(path):
@@ -20,7 +21,8 @@ def lint():
     P = []
     read = lambda p: open(p, encoding="utf-8", errors="replace").read()
     skills = sorted(glob.glob(os.path.join(ROOT, ".github", "skills", "*", "SKILL.md")))
-    prompts = sorted(glob.glob(os.path.join(ROOT, ".github", "prompts", "*.prompt.md")))
+    for f in sorted(glob.glob(os.path.join(ROOT, ".github", "prompts", "*.prompt.md"))):
+        P.append(f"{rel(f)}: prompt files are deprecated (Local harness only); make it a skill in .github/skills/<name>/SKILL.md")
     tools = sorted(glob.glob(os.path.join(ROOT, "tools", "*.py")))
     for f in skills:
         fm, err = frontmatter(f)
@@ -31,10 +33,6 @@ def lint():
         d = str(fm.get("description", ""))
         if not d.strip(): P.append(f"{rel(f)}: description is empty")
         if len(d) > 1024: P.append(f"{rel(f)}: description is {len(d)} characters (limit 1024)")
-    for f in prompts:
-        fm, err = frontmatter(f)
-        if err: P.append(f"{rel(f)}: {err}"); continue
-        if not str(fm.get("description", "")).strip(): P.append(f"{rel(f)}: description is empty")
     agents = sorted(glob.glob(os.path.join(ROOT, ".github", "agents", "*.agent.md")))
     agent_names = set()
     for f in agents:
@@ -44,8 +42,8 @@ def lint():
         if fm.get("name") != stem: P.append(f"{rel(f)}: name '{fm.get('name')}' must equal the file name '{stem}'")
         if not str(fm.get("description", "")).strip(): P.append(f"{rel(f)}: description is empty")
         if not isinstance(fm.get("tools"), list) or not fm.get("tools"): P.append(f"{rel(f)}: tools must be a non-empty list")
-        if stem == "perf-runner" and any(x in ("editFiles", "edit", "create") for x in fm.get("tools") or []):
-            P.append(f"{rel(f)}: the runner must not have an edit tool (it must not be able to change run files, reports or the pack)")
+        if stem in NO_EDIT_AGENTS and any(x in ("editFiles", "edit", "create") for x in fm.get("tools") or []):
+            P.append(f"{rel(f)}: this execution agent must not have an edit tool (it must not be able to change run files, reports or the pack)")
     for f in agents:
         fm, err = frontmatter(f)
         for h in (fm or {}).get("handoffs") or []:
@@ -54,8 +52,7 @@ def lint():
         try: ast.parse(read(f))
         except SyntaxError as e: P.append(f"{rel(f)}: syntax error line {e.lineno}")
     known_tools = {os.path.basename(t) for t in tools}; known_skills = {os.path.basename(os.path.dirname(s)) for s in skills}
-    known_prompts = {os.path.basename(p) for p in prompts}
-    docs = [os.path.join(ROOT, ".github", "copilot-instructions.md"), os.path.join(ROOT, "README.md"), os.path.join(ROOT, "docs", "overview.md")] + skills + prompts + agents
+    docs = [os.path.join(ROOT, ".github", "copilot-instructions.md"), os.path.join(ROOT, "README.md"), os.path.join(ROOT, "docs", "overview.md")] + skills + agents
     for f in docs:
         if not os.path.exists(f): P.append(f"missing file: {rel(f)}"); continue
         t = read(f)
@@ -64,8 +61,9 @@ def lint():
             if m not in known_tools: P.append(f"{rel(f)}: refers to tools/{m}, which does not exist")
         for m in set(re.findall(r"\.github/skills/([a-z0-9\-]+)/", t)):
             if m not in known_skills: P.append(f"{rel(f)}: refers to skill '{m}', which does not exist")
-        for m in set(re.findall(r"\.github/prompts/([A-Za-z0-9\-]+\.prompt\.md)", t)):
-            if m not in known_prompts: P.append(f"{rel(f)}: refers to prompt {m}, which does not exist")
+        if ".github/prompts/" in t: P.append(f"{rel(f)}: refers to .github/prompts/, which is gone; refer to the skill instead")
+        for m in set(re.findall(r"(?<![\w./-])/(perf-[a-z0-9\-]+)", t)):
+            if m not in known_skills: P.append(f"{rel(f)}: refers to /{m}, which is not a skill")
     e2e = os.path.join(ROOT, ".github", "skills", "perf-end-to-end", "SKILL.md")
     nx = os.path.join(ROOT, "tools", "next.py")
     if os.path.exists(e2e) and os.path.exists(nx):

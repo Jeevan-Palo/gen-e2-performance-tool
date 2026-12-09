@@ -35,7 +35,7 @@ GATE_EXAMPLES = {
     "failed_run": "Fix the script and rebuild it; I will start the run myself",
     "targets_missed": "Set pack_if_targets_missed to true",
 }
-STAGE_SKILL = {1: "perf-requirements-intake, then perf-brd-builder", 2: None, 3: "perf-api-source-selector", 4: None, 5: "perf-k6-script-builder", 6: "perf-k6-run", 7: "perf-k6-run, perf-monitoring-evidence", 8: "perf-report-builder", 9: "perf-client-pack"}
+STAGE_SKILL = {1: "perf-brd", 2: None, 3: "perf-api-catalogue", 4: None, 5: "perf-k6-script-builder", 6: "perf-k6-run", 7: "perf-k6-run, perf-monitoring-evidence", 8: "perf-report-builder", 9: "perf-client-pack"}
 ENGINE_SKILL = {"jmeter": {5: "perf-jmeter-script-builder", 6: "perf-jmeter-run", 7: "perf-jmeter-run, perf-monitoring-evidence"}}
 
 def status(d):
@@ -77,7 +77,7 @@ def decide(d):
         if "brdexport.py" in nxt["next"] or "testplan.py" in nxt["next"]: return out
         if blocked: gate("authorisation", f"environment '{name}' has authorisation not_confirmed, which is a BRD must-have")
         elif not files: gate("sources", "sources/ is empty")
-        elif not brd.get("evidence"): out["reason"] = "Sources are present and intake has not recorded any evidence yet: read them (perf-requirements-intake) before asking anything."
+        elif not brd.get("evidence"): out["reason"] = "Sources are present and intake has not recorded any evidence yet: read them (perf-brd) before asking anything."
         else: gate("business_facts", "must-have parameters are missing after intake; ask once, in one message")
     elif n == 2:
         if env is None: gate("environment", "environments.yaml is missing or has no active environment")

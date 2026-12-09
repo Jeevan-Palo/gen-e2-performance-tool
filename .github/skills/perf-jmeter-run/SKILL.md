@@ -1,6 +1,7 @@
 ---
 name: perf-jmeter-run
 description: Run the project's JMeter test plan safely (smoke first, then load at the user count the user chooses), record the run with exact UTC start and end times, and report the outcome. Use for stages 6-7 (smoke and load runs) of the performance flow when the environment's engine is jmeter.
+argument-hint: 'project, users and durations, e.g. projects/PST/toolshop users 2, 4, 5'
 ---
 
 # JMeter run (stages 6-7, engine `jmeter`)

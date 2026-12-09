@@ -1,6 +1,7 @@
 ---
 name: perf-jmeter-script-builder
 description: Generate a JMeter test plan (jmeter/test-plan.jmx) and its requirement map from brd.yaml and api-catalogue.yaml, with a smoke/load switch, a user cap and abort rules. Use for stage 5 (script) of the performance flow when the environment's engine is jmeter. Does not run the test.
+argument-hint: 'project folder, e.g. projects/PST/toolshop'
 ---
 
 # JMeter script builder (stage 5, engine `jmeter`)

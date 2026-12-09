@@ -36,7 +36,7 @@ def main():
     add(1, "BRD complete", brd_done and not need_doc and not need_plan, detail,
         f"Terminal: python tools/testplan.py {P}   (builds test-plan.md and test-plan.html; mandatory once the BRD is done, rebuild after any BRD or environment change)" if need_plan else
         f"Terminal: python tools/brdexport.py {P}   (builds the Word file for the client; show its path and counts, then continue)" if need_doc else
-        f"Copilot: /perf-start-project (new project), then \"Sources are ready. Run perf-requirements-intake, then perf-brd-builder.\"" if not os.path.exists(brdp) else "Copilot: continue perf-requirements-intake and answer its questions, then run perf-brd-builder")
+        f"Copilot: /perf-start-project (new project), then \"Sources are ready. Run perf-brd.\"" if not os.path.exists(brdp) else "Copilot: continue perf-brd and answer its questions, then run perf-brd")
     name, env = envconf.get_env(d) if os.path.exists(envconf.path(d)) else (None, None)
     if env is None: add(2, "Environment defined", False, "environments.yaml missing or no active environment", "Copy templates/environments.template.yaml to environments.yaml and fill it in; only you set authorisation")
     else:
@@ -45,7 +45,7 @@ def main():
             "Fix environments.yaml (python tools/envconf.py check " + P + "); only you change the authorisation value")
     catp = os.path.join(d, "api-catalogue.yaml")
     ok, out = run("catalogue.py", "check", catp) if os.path.exists(catp) else (False, "api-catalogue.yaml does not exist")
-    add(3, "API catalogue ready", ok, "catalogue passes its checks" if ok else out.splitlines()[0], f"Copilot: /perf-build-catalogue Project: {P.split('projects/')[-1]}")
+    add(3, "API catalogue ready", ok, "catalogue passes its checks" if ok else out.splitlines()[0], f"Copilot: /perf-api-catalogue Project: {P.split('projects/')[-1]}")
     tcp = os.path.join(d, "target-check.json"); tc = json.load(open(tcp)) if os.path.exists(tcp) else None
     tc_ok = bool(tc and tc.get("environment") == name and tc.get("calls_differ") == 0 and tc.get("calls_ok", 0) > 0 and mtime(tcp) >= mtime(catp))
     add(4, "Target answers the catalogue", tc_ok, ("no check yet" if not tc else f"{tc.get('calls_ok')} ok, {tc.get('calls_differ')} differ, {tc.get('calls_skipped')} skipped on {tc.get('environment')}" + ("; catalogue changed since" if mtime(tcp) < mtime(catp) else "")), f"Terminal: python tools/targetcheck.py {P}")
@@ -54,7 +54,7 @@ def main():
     scr = os.path.join(d, scr_rel)
     chk_tool = {"k6": "k6check.py", "jmeter": "jmetercheck.py"}.get(eng, "scriptcheck.py")
     ok, out = run(chk_tool, d) if os.path.exists(scr) else (False, f"{scr_rel} does not exist")
-    add(5, f"{eng} script matches BRD and catalogue", ok, f"script passes {chk_tool[:-3]}" if ok else out.splitlines()[0], f"Copilot: /perf-build-script Project: {P.split('projects/')[-1]}")
+    add(5, f"{eng} script matches BRD and catalogue", ok, f"script passes {chk_tool[:-3]}" if ok else out.splitlines()[0], f"Copilot: /perf-{'jmeter' if eng == 'jmeter' else 'k6'}-script-builder Project: {P.split('projects/')[-1]}")
     runs = []
     rd = os.path.join(d, "runs")
     for r in sorted(os.listdir(rd)) if os.path.isdir(rd) else []:
@@ -85,7 +85,7 @@ def main():
     add(8, "Report for the highest run", rep, f"report for {top[0]}" if rep else "no report yet", f"python tools/report.py {P} --run {top[0] if top else '<run-id>'}")
     cp = os.path.join(d, "client-pack")
     pack = bool(top and os.path.isdir(cp) and any(top[0] in x for x in os.listdir(cp)))
-    add(9, "Client pack built", pack, "pack exists for the highest run" if pack else "not built", f"Copilot: /perf-build-pack Project: {P.split('projects/')[-1]}  (read the cover before sharing)")
+    add(9, "Client pack built", pack, "pack exists for the highest run" if pack else "not built", f"Copilot: /perf-client-pack Project: {P.split('projects/')[-1]}  (read the cover before sharing)")
     first = next((s for s in st if not s["done"]), None)
     if as_json: print(json.dumps({"project": d, "environment": name, "stages": st, "next": first}, indent=1)); sys.exit(0 if not first else 1)
     print(f"Project: {d}   Environment: {name or 'none'}")

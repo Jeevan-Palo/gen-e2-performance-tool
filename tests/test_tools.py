@@ -73,7 +73,7 @@ environments:
 
 class TestLint(unittest.TestCase):
     def test_start_project_continues_to_client_pack(self):
-        prompt = open(os.path.join(ROOT, ".github", "prompts", "perf-start-project.prompt.md"), encoding="utf-8").read()
+        prompt = open(os.path.join(ROOT, ".github", "skills", "perf-start-project", "SKILL.md"), encoding="utf-8").read()
         self.assertIn("continue end to end through the client pack", prompt)
         self.assertIn("tools/next.py", prompt)
         self.assertIn("brd.py advise", prompt); self.assertIn("run plan", prompt)
@@ -93,7 +93,7 @@ class TestLint(unittest.TestCase):
         tmp = tempfile.mkdtemp(); old = lint.ROOT
         try:
             for sub in (".github", "tools", "templates"): shutil.copytree(os.path.join(ROOT, sub), os.path.join(tmp, sub))
-            runner = os.path.join(tmp, ".github", "agents", "perf-runner.agent.md"); s = open(runner, encoding="utf-8").read()
+            runner = os.path.join(tmp, ".github", "agents", "perf-load-runner.agent.md"); s = open(runner, encoding="utf-8").read()
             open(runner, "w", encoding="utf-8").write(s.replace("tools: ['search', 'runCommands']", "tools: ['search', 'editFiles']"))
             orch = os.path.join(tmp, ".github", "agents", "perf-orchestrator.agent.md"); s = open(orch, encoding="utf-8").read()
             open(orch, "w", encoding="utf-8").write(s.replace("agent: perf-scripter", "agent: perf-nobody"))
@@ -111,6 +111,18 @@ class TestLint(unittest.TestCase):
             write(os.path.join(tmp, "README.md"), "Step 7: k6 script\n")
             lint.ROOT = tmp; problems = "\n".join(lint.lint())
             self.assertIn("old step numbering", problems); self.assertIn("requirements.txt", problems)
+        finally: lint.ROOT = old; shutil.rmtree(tmp)
+
+    def test_lint_flags_prompt_files_and_unknown_slash_commands(self):
+        import lint
+        tmp = tempfile.mkdtemp(); old = lint.ROOT
+        try:
+            for sub in (".github", "tools", "templates"): shutil.copytree(os.path.join(ROOT, sub), os.path.join(tmp, sub))
+            write(os.path.join(tmp, ".github", "prompts", "perf-old.prompt.md"), "---\ndescription: old\n---\nx\n")
+            write(os.path.join(tmp, "README.md"), "Type /perf-start-project or /perf-nothing.\n")
+            lint.ROOT = tmp; problems = "\n".join(lint.lint())
+            self.assertIn("prompt files are deprecated", problems); self.assertIn("/perf-nothing, which is not a skill", problems)
+            self.assertNotIn("/perf-start-project, which", problems)
         finally: lint.ROOT = old; shutil.rmtree(tmp)
 
     def test_detects_problems(self):
