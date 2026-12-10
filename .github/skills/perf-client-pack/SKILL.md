@@ -8,7 +8,7 @@ argument-hint: 'project folder, e.g. projects/PST/toolshop'
 
 The pack is built only by `tools/clientpack.py`. It writes `projects/<client>/<app>/client-pack/<app>-<run-id>/` (open `index.html`) and a `.zip` next to it. It sends nothing anywhere.
 
-The cover keeps Recommendations near the top as an executive summary. Each detailed run report follows the perf-report-builder skill: Recommendations is its final numbered section, after evidence.
+On the cover, Recommendations is the last content section, after open items; only "Documents in this pack" and "Sign-off" follow it. Each detailed run report follows the perf-report-builder skill: Recommendations is its final numbered section, after evidence.
 
 ## Procedure
 1. Check that the BRD and a passed load run exist: `python tools/brd.py check` and the `runs/` folder. If the BRD has missing must-haves, the tool refuses; tell the user what is missing.

@@ -418,6 +418,8 @@ class TestReportAndPack(unittest.TestCase):
         pk = os.path.join(d, "client-pack", [n for n in os.listdir(os.path.join(d, "client-pack")) if not n.endswith(".zip")][0], "index.html"); cover = open(pk, encoding="utf-8").read()
         for s in ("FAIL", "Is the application ready", "What failed and why", "Recommendations", "Speed up T2", "Targets were first missed at 10 user(s)", "Highest load with no target missed: 1 user(s)", "<svg"):
             self.assertIn(s, cover)
+        heads = re.findall(r"<h2>([^<]*)</h2>", cover)
+        self.assertEqual(heads[-3:], ["Recommendations", "Documents in this pack", "Sign-off"])
     def test_status_accepts_explicit_open_items_decision(self):
         d = make_project(self.tmp, runs=[])
         brd = os.path.join(d, "brd.yaml")
